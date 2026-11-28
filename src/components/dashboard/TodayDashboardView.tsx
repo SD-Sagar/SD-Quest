@@ -145,18 +145,11 @@ export function TodayDashboardView({
     };
   }, [router]);
 
-  // A full split is completed only by a full training session, NOT a single exercise solo trial
+  // A full split is completed by a full training session, emergency calisthenics, or a completed 100 pushups quest
   const isFullSplitSession = (s: any) =>
     !s.title?.toLowerCase().startsWith("solo trial") &&
     !s.notes?.includes("[SOLO_TRIAL]") &&
     !s.notes?.includes("[SINGLE_EXERCISE]");
-
-  const isTodayWorkoutCompleted =
-    liveWorkouts.length > 0 &&
-    liveWorkouts.some((w) => w.split_day === dayName && isFullSplitSession(w));
-  const todaySession = liveWorkouts.find(
-    (w) => w.split_day === dayName && isFullSplitSession(w)
-  );
 
   // Physiological Calorie Telemetry (TDEE = BMR + Active Workout + Steps)
   const age = calculateAge(profile.dob);
@@ -199,6 +192,21 @@ export function TodayDashboardView({
   const todayCompletedQuests = useMemo(() => {
     return quests.filter(isQuestDoneToday);
   }, [quests, todayDateStr]);
+
+  const hasCompletedPushupQuest = todayCompletedQuests.some(
+    (q) =>
+      q.title.toLowerCase().includes("pushup") ||
+      q.title.toLowerCase().includes("push-up") ||
+      q.title.toLowerCase().includes("push up")
+  );
+
+  const isTodayWorkoutCompleted =
+    hasCompletedPushupQuest ||
+    (liveWorkouts.length > 0 &&
+      liveWorkouts.some((w) => w.split_day === dayName && isFullSplitSession(w)));
+  const todaySession = liveWorkouts.find(
+    (w) => w.split_day === dayName && isFullSplitSession(w)
+  );
 
   const todayScheduledQuests = useMemo(() => {
     const dayOfWeek = new Date().getDay();
@@ -427,6 +435,7 @@ export function TodayDashboardView({
               enableGym={isGymEnabled}
               activeMainQuest={userMainDomain}
               isMainGoalCompleted={isMainGoalCompleted}
+              hunterLevel={profile?.current_level || 1}
             />
 
             {/* Quests Engine */}

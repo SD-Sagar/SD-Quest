@@ -469,13 +469,21 @@ export class PlayerRepository {
       .eq("id", params.userId)
       .single();
 
-    // 1. NEURAL LOCKOUT: If Mental Fatigue >= 85%, XP gain is 0% (Brain Fog blocks learning)
-    if (profile && Number(profile.mental_fatigue || 0) >= 85) {
+    // 1. NEURAL LOCKOUT: If Mental Fatigue > 90%, XP gain is 0% (Brain Fog blocks learning)
+    if (profile && Number(profile.mental_fatigue || 0) > 90) {
       finalXpDelta = 0;
       finalNotes = finalNotes
-        ? `${finalNotes} [BRAIN FOG LOCKOUT: 0% XP ACTIVE (Mental Fatigue >= 85%)]`
-        : "[BRAIN FOG LOCKOUT: 0% XP ACTIVE (Mental Fatigue >= 85%)]";
+        ? `${finalNotes} [BRAIN FOG LOCKOUT: 0% XP ACTIVE (Mental Fatigue > 90%)]`
+        : "[BRAIN FOG LOCKOUT: 0% XP ACTIVE (Mental Fatigue > 90%)]";
     } else {
+      // 1.5 PHYSICAL OVERLOAD: If Physical Fatigue > 90%, apply -50% XP penalty from original amount
+      if (profile && Number(profile.physical_fatigue || 0) > 90) {
+        finalXpDelta = Math.max(1, Math.round(finalXpDelta * 0.50));
+        finalNotes = finalNotes
+          ? `${finalNotes} [HEAVY PHYSICAL OVERLOAD: -50% XP (Physical Fatigue > 90%)]`
+          : "[HEAVY PHYSICAL OVERLOAD: -50% XP (Physical Fatigue > 90%)]";
+      }
+
       // 2. CHECK 2X EXP BOOSTER (Active from 8.0-8.5h optimal sleep)
       if (
         profile?.exp_booster_expires_at &&

@@ -58,15 +58,29 @@ export function calculateSystemPrescribedTonnage(hunterLevel = 1): number {
 }
 
 /**
- * Evaluates live fatigue state, Neural Lockout (85% Mental = 0% XP),
- * 90%+ Overload Drain Severity Scale, and Limiter-Break Attribute Multipliers.
+ * Evaluates live fatigue state:
+ * - Mental Fatigue > 90%: Brain Fog Lockout (0% XP)
+ * - Physical Fatigue > 90%: Heavy Physical Exhaustion (-50% XP gain from original amount)
+ * - Fatigue <= 90%: 100% Full XP (No XP penalty)
+ * - Peak Fatigue >= 90%: Overload Drain & Limiter-Break Attribute Surge (1.75x - 2.0x)
  */
 export function getFatigueStatus(mentalFatigue = 0, physicalFatigue = 0): FatigueStatusInfo {
   const mental = Math.min(100, Math.max(0, Number(mentalFatigue) || 0));
   const physical = Math.min(100, Math.max(0, Number(physicalFatigue) || 0));
   const peakFatigue = Math.max(mental, physical);
 
-  const isNeuralLockout = mental >= 85;
+  const isNeuralLockout = mental > 90;
+  const isPhysicalOverload = physical > 90;
+
+  // XP Multiplier: Mental > 90 -> 0% XP; Physical > 90 -> 50% XP; Under or equal to 90 -> 100% XP
+  let xpMultiplier = 1.0;
+  if (isNeuralLockout) {
+    xpMultiplier = 0.0;
+  } else if (isPhysicalOverload) {
+    xpMultiplier = 0.50; // -50% XP penalty from original amount
+  } else {
+    xpMultiplier = 1.0;
+  }
 
   // 1. CRITICAL OVERLOAD TIER (>= 90%)
   if (peakFatigue >= 90) {
@@ -84,57 +98,58 @@ export function getFatigueStatus(mentalFatigue = 0, physicalFatigue = 0): Fatigu
       limiterBreakMultiplier = 1.85; // +0.85x attribute acceleration
     }
 
-    const xpMultiplier = isNeuralLockout ? 0.0 : 0.4;
-
     return {
       tier: "overload",
       xpMultiplier,
       drainRatePer30s,
       drainRatePerMin: drainRatePer30s * 2,
-      statusLabel: `CRITICAL OVERLOAD // ${tierLabel}`,
+      statusLabel: isNeuralLockout
+        ? `CRITICAL OVERLOAD // BRAIN FOG LOCKOUT (0% XP)`
+        : isPhysicalOverload
+        ? `CRITICAL OVERLOAD // PHYSICAL EXHAUSTION (-50% XP)`
+        : `CRITICAL OVERLOAD // ${tierLabel}`,
       isOverload: true,
       isNeuralLockout,
       limiterBreakMultiplier,
       activeDebuffDescription: isNeuralLockout
-        ? `BRAIN FOG LOCKOUT (0% XP): Mental fatigue >= 85%! Vitality leak active (${drainRatePer30s}%/30s). Attribute Surge active (${limiterBreakMultiplier}x). Rest or consume refreshment required!`
+        ? `BRAIN FOG LOCKOUT (0% XP): Mental fatigue > 90%! Vitality leak active (${drainRatePer30s}%/30s). Attribute Surge active (${limiterBreakMultiplier}x). Rest or refreshment required!`
+        : isPhysicalOverload
+        ? `PHYSICAL EXHAUSTION (-50% XP): Physical fatigue > 90%! Vitality leak active (${drainRatePer30s}%/30s). Attribute Surge active (${limiterBreakMultiplier}x).`
         : `LIMITER BREAK ACTIVE: Peak fatigue >= 90%. Vitality leak (${drainRatePer30s}%/30s), but attribute growth boosted to ${limiterBreakMultiplier}x!`,
     };
   }
 
-  // 2. HEAVY STRAIN TIER (70% - 89.9%)
+  // 2. HEAVY STRAIN TIER (70% - 89.9%) - Full 100% XP
   if (peakFatigue >= 70) {
-    const xpMultiplier = isNeuralLockout ? 0.0 : 0.6;
     return {
       tier: "heavy",
-      xpMultiplier,
+      xpMultiplier: 1.0,
       drainRatePer30s: 0,
       drainRatePerMin: 0,
-      statusLabel: isNeuralLockout ? "NEURAL LOCKOUT (0% XP)" : "HEAVY STRAIN (70-85% Target Zone)",
-      isOverload: false,
-      isNeuralLockout,
-      limiterBreakMultiplier: 1.0,
-      activeDebuffDescription: isNeuralLockout
-        ? "BRAIN FOG LOCKOUT (0% XP): Mental fatigue >= 85%! Zero XP gained from any quest until mental exhaustion drops below 85%."
-        : "Heavy Fatigue: Target exhaustion range reached. -40% XP gain speed. Rest or fun protocol recommended.",
-    };
-  }
-
-  // 3. STRAINED TIER (40% - 69.9%)
-  if (peakFatigue >= 40) {
-    return {
-      tier: "strained",
-      xpMultiplier: 0.85,
-      drainRatePer30s: 0,
-      drainRatePerMin: 0,
-      statusLabel: "STRAINED",
+      statusLabel: "HEAVY STRAIN (100% XP Yield)",
       isOverload: false,
       isNeuralLockout: false,
       limiterBreakMultiplier: 1.0,
-      activeDebuffDescription: "Moderate Fatigue: -15% XP Yield. Character experiencing natural daily wear.",
+      activeDebuffDescription: "Heavy Strain: Significant exertion sustained. Full 100% XP retained. Hydration or rest recommended.",
     };
   }
 
-  // 4. OPTIMAL STATE (< 40%)
+  // 3. STRAINED TIER (40% - 69.9%) - Full 100% XP
+  if (peakFatigue >= 40) {
+    return {
+      tier: "strained",
+      xpMultiplier: 1.0,
+      drainRatePer30s: 0,
+      drainRatePerMin: 0,
+      statusLabel: "STRAINED (100% XP Yield)",
+      isOverload: false,
+      isNeuralLockout: false,
+      limiterBreakMultiplier: 1.0,
+      activeDebuffDescription: "Moderate Fatigue: Character experiencing natural daily wear. Full 100% XP yield active.",
+    };
+  }
+
+  // 4. OPTIMAL STATE (< 40%) - Full 100% XP
   return {
     tier: "optimal",
     xpMultiplier: 1.0,
@@ -145,6 +160,56 @@ export function getFatigueStatus(mentalFatigue = 0, physicalFatigue = 0): Fatigu
     isNeuralLockout: false,
     limiterBreakMultiplier: 1.0,
     activeDebuffDescription: "Peak Hunter Condition: 100% XP & Attribute Progression active.",
+  };
+}
+
+/**
+ * Calculates dynamic Emergency Calisthenics target pushups based on Hunter Level.
+ * Starts at 100 reps at Level 1, increases by +5 per level, capped at 200 reps max.
+ */
+export function getEmergencyPushupTarget(hunterLevel = 1): number {
+  const safeLevel = Math.max(1, Number(hunterLevel) || 1);
+  return Math.min(200, 100 + (safeLevel - 1) * 5);
+}
+
+/**
+ * Precision Retrospective Fatigue Calculator.
+ * - If completed <= 5.0 minutes ago: returns full delta (no decay).
+ * - If completed > 5.0 minutes ago: subtracts biological passive recovery over the elapsed time down to the exact second (e.g. 5.01 min).
+ */
+export function calculateRetrospectiveFatigue(params: {
+  rawDelta: number;
+  minutesAgo: number;
+  recoveryRatePerSec: number;
+}): {
+  effectiveDelta: number;
+  decayedAmount: number;
+  secondsElapsed: number;
+  isRetrospectiveDecayed: boolean;
+} {
+  const { rawDelta, minutesAgo, recoveryRatePerSec } = params;
+  const safeMinutes = Math.max(0, Number(minutesAgo) || 0);
+
+  // If completed within 5 minutes, standard live fatigue delta is committed immediately
+  if (safeMinutes <= 5.0) {
+    return {
+      effectiveDelta: Number(Math.max(0, rawDelta).toFixed(2)),
+      decayedAmount: 0,
+      secondsElapsed: Math.round(safeMinutes * 60),
+      isRetrospectiveDecayed: false,
+    };
+  }
+
+  // Completed > 5 minutes ago: compute biological decay across exact seconds elapsed
+  const secondsElapsed = safeMinutes * 60;
+  const decayedAmount = secondsElapsed * recoveryRatePerSec;
+  const effectiveDelta = Math.max(0, Number((rawDelta - decayedAmount).toFixed(2)));
+
+  return {
+    effectiveDelta,
+    decayedAmount: Number(decayedAmount.toFixed(2)),
+    secondsElapsed: Math.round(secondsElapsed),
+    isRetrospectiveDecayed: true,
   };
 }
 

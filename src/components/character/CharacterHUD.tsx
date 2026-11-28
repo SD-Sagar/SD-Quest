@@ -211,11 +211,11 @@ export function CharacterHUD({
         type: "debuff",
         title: isLockout ? "BRAIN FOG NEURAL LOCKOUT" : `BIOLOGICAL STRAIN // ${fatigueStatus.statusLabel.toUpperCase()}`,
         description: isLockout
-          ? "Mental strain ≥ 85% • Zero XP earned until rested"
+          ? "Mental strain > 90% • Zero XP earned until rested"
           : fatigueStatus.isOverload
           ? `Vitality leak (-${fatigueStatus.drainRatePer30s}%/30s) • Limiter-break threshold`
           : `Physical ${displayPhysical} | Mental ${displayMental} • Clear with rest / soft drinks`,
-        badge: isLockout ? "0% XP" : `-${Math.round((1 - fatigueStatus.xpMultiplier) * 100)}% XP`,
+        badge: isLockout ? "0% XP" : fatigueStatus.xpMultiplier < 1 ? `-${Math.round((1 - fatigueStatus.xpMultiplier) * 100)}% XP` : "FULL XP",
         icon: <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />,
       });
     }
@@ -842,7 +842,7 @@ export function CharacterHUD({
             </span>
           ) : fatigueStatus.isNeuralLockout ? (
             <span className="text-red-400 font-bold animate-pulse">
-              ⚠ BRAIN FOG LOCKOUT (0% XP ACTIVE): Mental fatigue &ge; 85%! Zero XP can be earned from any task until mental strain drops below 85%. Rest, fun activity, or cold drinks required.
+              ⚠ BRAIN FOG LOCKOUT (0% XP ACTIVE): Mental fatigue &gt; 90%! Zero XP can be earned from any task until mental strain drops to 90% or below. Rest, fun activity, or cold drinks required.
             </span>
           ) : fatigueStatus.isOverload ? (
             <span className="text-red-400 font-bold animate-pulse">

@@ -3,6 +3,10 @@
 import { createClient } from "@/lib/supabase/server";
 import { ActivityRepository } from "@/server/repositories/activity.repository";
 import { PlayerRepository } from "@/server/repositories/player.repository";
+import {
+  calculateDynamicFatigueRecovery,
+  calculateRetrospectiveFatigue,
+} from "@/lib/calculations/fatigue";
 import { revalidatePath } from "next/cache";
 
 export async function logDailyActivityAction(params: {
@@ -12,6 +16,7 @@ export async function logDailyActivityAction(params: {
   distance_km?: number;
   estimated_calories_burned?: number;
   source?: "manual" | "device_synced";
+  completedMinutesAgo?: number;
   notes?: string;
 }) {
   const supabase = await createClient();
@@ -33,9 +38,24 @@ export async function logDailyActivityAction(params: {
     );
     // Biological baseline: 10,000 steps = ~15.0% physical fatigue, mitigated by endurance
     const rawDelta = (params.steps / 10000) * 15.0;
-    const finalPhysicalDelta = Number((rawDelta * physicalResistance).toFixed(1));
+
+    const recoveryRates = calculateDynamicFatigueRecovery({
+      hunterLevel: profile?.current_level,
+      vitality: attrs?.vitality,
+      endurance: attrs?.endurance,
+      mentality: attrs?.mentality,
+      discipline: attrs?.discipline,
+    });
+
+    const minutesAgo = Math.max(0, Number(params.completedMinutesAgo) || 0);
+    const retroResult = calculateRetrospectiveFatigue({
+      rawDelta: rawDelta * physicalResistance,
+      minutesAgo,
+      recoveryRatePerSec: recoveryRates.physicalRatePerSec,
+    });
+
     const currentPhys = Number(profile?.physical_fatigue || 0);
-    const newPhys = Math.min(100, Math.max(0, Number((currentPhys + finalPhysicalDelta).toFixed(2))));
+    const newPhys = Math.min(100, Math.max(0, Number((currentPhys + retroResult.effectiveDelta).toFixed(2))));
 
     await supabase
       .from("profiles")

@@ -32,6 +32,8 @@ import { getActiveSessionAction, clearActiveSessionAction } from "@/server/actio
 import { getTodaysWorkoutsAction } from "@/server/actions/workout.actions";
 import { ExerciseCodexModal } from "./ExerciseCodexModal";
 import { CustomPlanManager } from "./CustomPlanManager";
+import { EmergencyPushupModal } from "./EmergencyPushupModal";
+import { getEmergencyPushupTarget } from "@/lib/calculations/fatigue";
 import {
   EquipmentInventory,
   ExerciseDefinition,
@@ -129,6 +131,8 @@ export function GymTrainerHub({
   const [savedUnfinishedSession, setSavedUnfinishedSession] = useState<any | null>(initialActiveSession || null);
   const [todaysCompletedSessions, setTodaysCompletedSessions] = useState<any[]>(initialCompletedSessions || []);
   const [devUnlockOverride, setDevUnlockOverride] = useState(false);
+  const [isEmergencyPushupModalOpen, setIsEmergencyPushupModalOpen] = useState(false);
+  const targetEmergencyReps = getEmergencyPushupTarget(playerLevel);
   const [soloTrialPrompt, setSoloTrialPrompt] = useState<{
     exerciseName: string;
     caloriesBurned: number;
@@ -1036,13 +1040,29 @@ export function GymTrainerHub({
                     </button>
                   </div>
                 ) : (
-                  <button
-                    onClick={handleLaunchSession}
-                    className="w-full solo-btn py-3.5 text-xs font-solo"
-                  >
-                    <Play className="w-4 h-4 fill-white" />
-                    <span>START {currentSplit.day.toUpperCase()} TRAINING SESSION ◆</span>
-                  </button>
+                  <div className="space-y-2">
+                    <button
+                      onClick={handleLaunchSession}
+                      className="w-full solo-btn py-3.5 text-xs font-solo"
+                    >
+                      <Play className="w-4 h-4 fill-white" />
+                      <span>START {currentSplit.day.toUpperCase()} TRAINING SESSION ◆</span>
+                    </button>
+
+                    {selectedDay === todayName && !isSunday && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic("medium");
+                          setIsEmergencyPushupModalOpen(true);
+                        }}
+                        className="w-full py-2.5 px-3 rounded-xl bg-slate-950/90 border border-cyan-500/30 hover:border-cyan-400 text-cyan-300 font-mono text-xs font-bold flex items-center justify-center gap-2 hover:bg-cyan-950/40 transition active:scale-[0.99] shadow-sm"
+                      >
+                        <Zap className="w-3.5 h-3.5 text-cyan-400 fill-cyan-400" />
+                        <span>EMERGENCY PROTOCOL // LOG {targetEmergencyReps} PUSH-UPS FALLBACK</span>
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -1734,6 +1754,17 @@ export function GymTrainerHub({
           </div>
         )
       }
+
+      <EmergencyPushupModal
+        isOpen={isEmergencyPushupModalOpen}
+        onClose={() => setIsEmergencyPushupModalOpen(false)}
+        hunterLevel={playerLevel}
+        onCompleted={() => {
+          getTodaysWorkoutsAction().then((sessions) => {
+            setTodaysCompletedSessions(sessions || []);
+          }).catch(() => {});
+        }}
+      />
     </div >
   );
 }

@@ -2,7 +2,13 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { WorkoutRepository } from "@/server/repositories/workout.repository";
-import { WorkoutSession, WorkoutSetLog, EquipmentInventory } from "@/types";
+import { PlayerRepository } from "@/server/repositories/player.repository";
+import { WorkoutSession, WorkoutSetLog, EquipmentInventory, DayOfWeek } from "@/types";
+import {
+  getEmergencyPushupTarget,
+  calculateRetrospectiveFatigue,
+  calculateDynamicFatigueRecovery,
+} from "@/lib/calculations/fatigue";
 import { revalidatePath } from "next/cache";
 
 export async function finishWorkoutAction(params: {
@@ -124,5 +130,193 @@ export async function getTodaySkippingStatusAction(): Promise<{
   }
 
   return { alreadyCompleted: false, count: 0, source: "none" };
+}
+
+export async function logEmergencyPushupsAction(params: {
+  completedMinutesAgo?: number;
+  notes?: string;
+}): Promise<{
+  success: boolean;
+  reps: number;
+  xpAwarded: number;
+  effectivePhysicalDelta: number;
+  decayedAmount: number;
+  session: any;
+}> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    throw new Error("Unauthorized");
+  }
+
+  // 1. Fetch player profile & attributes
+  const profile = await PlayerRepository.getProfile(user.id);
+  const attrs = await PlayerRepository.getAttributes(user.id);
+  const level = Math.max(1, profile?.current_level || 1);
+  const targetReps = getEmergencyPushupTarget(level); // 100 base, +5 per level, capped at 200
+
+  // 2. Determine today's day of week
+  const dayNames: DayOfWeek[] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+  ];
+  const todayName = dayNames[new Date().getDay()];
+
+  // Check if today's split is already completed
+  const todayStart = `${new Date().toISOString().split("T")[0]}T00:00:00.000Z`;
+  const { data: existingSessions } = await supabase
+    .from("workout_sessions")
+    .select("id, split_day, title, notes")
+    .eq("user_id", user.id)
+    .eq("status", "completed")
+    .gte("completed_at", todayStart);
+
+  const isAlreadyDone = existingSessions?.some(
+    (s) =>
+      s.split_day === todayName &&
+      !s.title?.toLowerCase().startsWith("solo trial") &&
+      !s.notes?.includes("[SOLO_TRIAL]") &&
+      !s.notes?.includes("[SINGLE_EXERCISE]")
+  );
+
+  if (isAlreadyDone) {
+    throw new Error("Today's workout split is already completed and locked.");
+  }
+
+  // 3. Physical resistance & Biological Fatigue Calculation
+  const endurance = Number(attrs?.endurance || 10);
+  const vitality = Number(attrs?.vitality || 10);
+  const physicalResistance = Math.max(
+    0.35,
+    1 / (1 + (endurance + vitality) * 0.006 + (level - 1) * 0.005)
+  );
+
+  // Baseline: 100 pushups = ~25% physical fatigue at level 1, mitigated by endurance
+  const rawPhysicalDelta = (targetReps / 100) * 25.0 * physicalResistance;
+
+  // Recovery rates for biological decay
+  const recoveryRates = calculateDynamicFatigueRecovery({
+    hunterLevel: level,
+    vitality,
+    endurance,
+    mentality: Number(attrs?.mentality || 10),
+    discipline: Number(attrs?.discipline || 10),
+  });
+
+  const minutesAgo = Math.max(0, Number(params.completedMinutesAgo) || 0);
+  const retroResult = calculateRetrospectiveFatigue({
+    rawDelta: rawPhysicalDelta,
+    minutesAgo,
+    recoveryRatePerSec: recoveryRates.physicalRatePerSec,
+  });
+
+  const currentPhys = Number(profile?.physical_fatigue || 0);
+  const newPhysicalFatigue = Math.min(
+    100,
+    Math.max(0, Number((currentPhys + retroResult.effectiveDelta).toFixed(2)))
+  );
+
+  // 4. Calorie and volume telemetry
+  const userWeight = Number(profile?.weight_kg || 70);
+  const caloriesBurned = Math.round(targetReps * 0.45);
+  const durationMinutes = Math.max(5, Math.round(targetReps / 10));
+  const pushupLoadKg = Math.round(userWeight * 0.65);
+  const totalTonnageKg = Math.round(targetReps * pushupLoadKg);
+
+  // 5. Save completed workout session into workout_sessions
+  const sessionNotes = `[EMERGENCY_PUSHUPS] [CALISTHENICS_PROTOCOL] Target: ${targetReps} reps • Completed: ${minutesAgo}m ago (Decayed: -${retroResult.decayedAmount}%) ${
+    params.notes ? `• ${params.notes}` : ""
+  }`.trim();
+
+  const insertPayload = {
+    user_id: user.id,
+    split_day: todayName,
+    title: `Emergency Protocol: ${targetReps} Push-Ups`,
+    target_muscles: "Chest, Triceps, Anterior Deltoids, Core",
+    duration_minutes: durationMinutes,
+    total_tonnage_kg: totalTonnageKg,
+    skipping_target: 0,
+    skipping_completed: 0,
+    calories_burned: caloriesBurned,
+    status: "completed",
+    notes: sessionNotes,
+    started_at: new Date(Date.now() - (minutesAgo + durationMinutes) * 60000).toISOString(),
+    completed_at: new Date(Date.now() - minutesAgo * 60000).toISOString(),
+  };
+
+  const { data: session, error: sessionErr } = await supabase
+    .from("workout_sessions")
+    .insert(insertPayload)
+    .select()
+    .single();
+
+  if (sessionErr || !session) {
+    throw new Error(`Failed to log emergency pushups session: ${sessionErr?.message}`);
+  }
+
+  // 6. Insert set logs (5 sets of pushups) so body heatmap for chest/triceps lights up
+  const repsPerSet = Math.round(targetReps / 5);
+  const setLogs = [1, 2, 3, 4, 5].map((setNum) => ({
+    session_id: session.id,
+    user_id: user.id,
+    exercise_name: "Standard Strict Push-Up",
+    target_muscle: "Chest",
+    set_number: setNum,
+    weight_kg: pushupLoadKg,
+    reps: setNum === 5 ? targetReps - repsPerSet * 4 : repsPerSet,
+    rpe: 8,
+    completed: true,
+  }));
+
+  await supabase.from("workout_set_logs").insert(setLogs);
+
+  // 7. Update profile physical fatigue
+  await supabase
+    .from("profiles")
+    .update({
+      physical_fatigue: newPhysicalFatigue,
+      last_fatigue_update_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", user.id);
+
+  // 8. Grant XP and Attributes
+  const baseXp = 250;
+  const xpReward = await PlayerRepository.grantXpAndAttributes({
+    userId: user.id,
+    xpDelta: baseXp,
+    attrDeltas: {
+      strength: 0.40,
+      endurance: 0.35,
+      discipline: 0.35,
+      vitality: 0.20,
+    },
+    sourceType: "workout",
+    sourceId: session.id,
+    notes: `Emergency Protocol: ${targetReps} Push-Ups cleared (${caloriesBurned} kcal • ${totalTonnageKg}kg volume)`,
+  });
+
+  revalidatePath("/");
+  revalidatePath("/gym");
+  revalidatePath("/quests");
+  revalidatePath("/calendar");
+  revalidatePath("/body");
+
+  return {
+    success: true,
+    reps: targetReps,
+    xpAwarded: xpReward.xpDelta,
+    effectivePhysicalDelta: retroResult.effectiveDelta,
+    decayedAmount: retroResult.decayedAmount,
+    session,
+  };
 }
 

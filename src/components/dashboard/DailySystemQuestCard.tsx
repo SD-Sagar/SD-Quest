@@ -4,6 +4,8 @@ import { useState, useEffect } from "react";
 import { triggerHaptic } from "@/lib/utils";
 import { playLevelUpSound } from "@/lib/audio/soundEffects";
 import { claimDailyMysteryBoxAction } from "@/server/actions/player.actions";
+import { EmergencyPushupModal } from "@/components/gym/EmergencyPushupModal";
+import { getEmergencyPushupTarget } from "@/lib/calculations/fatigue";
 import confetti from "canvas-confetti";
 import {
   CheckCircle2,
@@ -32,6 +34,7 @@ interface DailySystemQuestCardProps {
   enableGym?: boolean;
   activeMainQuest?: string;
   isMainGoalCompleted?: boolean;
+  hunterLevel?: number;
 }
 
 export function DailySystemQuestCard({
@@ -52,8 +55,11 @@ export function DailySystemQuestCard({
   enableGym = true,
   activeMainQuest = "fitness",
   isMainGoalCompleted,
+  hunterLevel = 1,
 }: DailySystemQuestCardProps) {
   const [crateClaimed, setCrateClaimed] = useState(initialCrateClaimed);
+  const [isPushupModalOpen, setIsPushupModalOpen] = useState(false);
+  const targetPushups = getEmergencyPushupTarget(hunterLevel);
   const [currentStreakDisplay, setCurrentStreakDisplay] = useState(streakDays);
   const [claimRewardInfo, setClaimRewardInfo] = useState<{
     xpAwarded?: number;
@@ -241,7 +247,25 @@ export function DailySystemQuestCard({
               </span>
             </div>
           </div>
-          <span className="text-[11px] font-mono font-bold shrink-0">{task1Done ? "CLEARED ◆" : "0/1"}</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isFitnessDomain && !task1Done && !isRestDay && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  triggerHaptic("medium");
+                  setIsPushupModalOpen(true);
+                }}
+                className="px-2 py-1 rounded-lg bg-cyan-950/90 border border-cyan-500/50 hover:border-cyan-400 text-cyan-300 font-mono text-[10px] font-bold flex items-center gap-1 hover:bg-cyan-900/60 transition shadow-sm active:scale-95"
+                title="Log Emergency Push-Ups Fallback"
+              >
+                <Zap className="w-3 h-3 text-cyan-400 fill-cyan-400" />
+                <span className="hidden sm:inline">Fallback:</span>
+                <span>{targetPushups} Pushups</span>
+              </button>
+            )}
+            <span className="text-[11px] font-mono font-bold shrink-0">{task1Done ? "CLEARED ◆" : "0/1"}</span>
+          </div>
         </div>
 
         {/* Task 2: Hydration */}
@@ -362,6 +386,13 @@ export function DailySystemQuestCard({
           )}
         </div>
       )}
+
+      {/* Emergency Pushups Protocol Modal */}
+      <EmergencyPushupModal
+        isOpen={isPushupModalOpen}
+        onClose={() => setIsPushupModalOpen(false)}
+        hunterLevel={hunterLevel}
+      />
     </div>
   );
 }

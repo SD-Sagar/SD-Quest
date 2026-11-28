@@ -211,7 +211,7 @@ export class QuestRepository {
       newPhysical = Math.min(100, Math.max(0, Number(((profile?.physical_fatigue ?? 0) + effPhysicalDelta).toFixed(2))));
     }
 
-    // 4. Calculate fatigue debuff & scaled rewards (Neural Lockout = 0% XP if Mental >= 85%)
+    // 4. Calculate fatigue debuff & scaled rewards (Neural Lockout = 0% XP if Mental > 90%, Physical > 90% = -50% XP)
     const fatigueStatus = getFatigueStatus(decay.newMentalFatigue, decay.newPhysicalFatigue);
     const baseXpEarned = fatigueStatus.isNeuralLockout
       ? 0

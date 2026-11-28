@@ -40,6 +40,7 @@ export function WalkingMeter({
   const [panelMode, setPanelMode] = useState<"none" | "add" | "edit">("none");
   const [addInput, setAddInput] = useState<string>("");
   const [editInput, setEditInput] = useState<string>("");
+  const [completedMinutesAgo, setCompletedMinutesAgo] = useState<number>(0);
   const [optimisticSteps, setOptimisticSteps] = useState<number>(activity?.steps || 0);
 
   useEffect(() => {
@@ -84,6 +85,7 @@ export function WalkingMeter({
         distance_km: newKinetics.distanceKm,
         walking_duration_minutes: newKinetics.durationMin,
         estimated_calories_burned: newKinetics.calories,
+        completedMinutesAgo,
         source: "manual",
       });
       router.refresh();
@@ -108,6 +110,7 @@ export function WalkingMeter({
         distance_km: newKinetics.distanceKm,
         walking_duration_minutes: newKinetics.durationMin,
         estimated_calories_burned: newKinetics.calories,
+        completedMinutesAgo,
         source: "manual",
       });
       router.refresh();
@@ -217,6 +220,43 @@ export function WalkingMeter({
             ))}
           </div>
 
+          {/* When completed retrospective selector */}
+          <div className="space-y-1.5 pt-1 border-t border-slate-800/80">
+            <span className="text-[10px] font-mono text-slate-400 font-semibold block">
+              When did you complete this activity?
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: "Just now (<5m)", mins: 0 },
+                { label: "15m ago", mins: 15 },
+                { label: "30m ago", mins: 30 },
+                { label: "1h ago", mins: 60 },
+                { label: "2h+ ago", mins: 120 },
+              ].map((pill) => (
+                <button
+                  key={pill.mins}
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic("light");
+                    setCompletedMinutesAgo(pill.mins);
+                  }}
+                  className={`px-2 py-1 rounded-lg text-[10px] font-mono transition ${
+                    completedMinutesAgo === pill.mins
+                      ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/60 font-bold shadow-sm"
+                      : "bg-slate-950/80 text-slate-400 border border-slate-800 hover:text-white"
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+            <p className="text-[9.5px] font-mono text-slate-500 italic">
+              {completedMinutesAgo <= 5
+                ? "⚡ Instant Impact: Full live physical fatigue applied."
+                : `⏳ Biological Decay Active: Body recovery across past ${completedMinutesAgo}m will be deducted from fatigue impact.`}
+            </p>
+          </div>
+
           <div className="flex gap-2">
             <input
               type="number"
@@ -232,7 +272,7 @@ export function WalkingMeter({
             <button
               type="submit"
               disabled={isPending || addNum <= 0}
-              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs font-mono uppercase transition disabled:opacity-50 flex items-center gap-1 shadow-sm"
+              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs font-mono uppercase transition disabled:opacity-50 flex items-center gap-1 shadow-sm shrink-0"
             >
               <Check className="w-3.5 h-3.5" />
               <span>CONFIRM</span>
