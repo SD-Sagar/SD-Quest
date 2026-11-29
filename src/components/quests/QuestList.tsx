@@ -74,6 +74,19 @@ const CATEGORY_TABS: { value: QuestCategory | "all"; label: string }[] = [
   { value: "finance", label: "Finance" },
 ];
 
+function formatSecondsToDisplay(totalSecs: number): string {
+  const hrs = Math.floor(totalSecs / 3600);
+  const mins = Math.floor((totalSecs % 3600) / 60);
+  const secs = totalSecs % 60;
+  if (hrs > 0) {
+    return `${hrs}h ${mins}m ${secs}s`;
+  }
+  if (mins > 0) {
+    return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+  }
+  return `${secs}s`;
+}
+
 export function QuestList({
   quests,
   profile,
@@ -462,6 +475,13 @@ export function QuestList({
     const isRepeat = Boolean(unlockedRepeats[q.id]);
     const isOffDay = Boolean(unlockedOffDays[q.id]);
 
+    const isContinuingToday =
+      !isQuestCompletedToday(q) &&
+      (q.status === "in_progress" || (q.last_completed_date === todayStr && q.status !== "completed"));
+    const previousDoneSeconds = isContinuingToday
+      ? (Number(q.penalty_config?.accumulated_seconds) ?? ((Number(q.actual_duration_minutes) || 0) * 60))
+      : 0;
+
     dispatch(
       startQuestSession({
         quest: q,
@@ -481,6 +501,7 @@ export function QuestList({
         title: q.title,
         started_at: new Date(startedAt).toISOString(),
         target_minutes: q.estimated_duration_minutes || 60,
+        base_accumulated_seconds: previousDoneSeconds,
         is_fun: q.is_fun || false,
         linked_attributes: Object.keys(q.attribute_rewards || {}),
         category: q.category,
@@ -1382,6 +1403,18 @@ export function QuestList({
             const isRepeatUnlocked = Boolean(unlockedRepeats[quest.id]);
             const isOffDayUnlocked = Boolean(unlockedOffDays[quest.id]);
 
+            // Check if quest is partially done today
+            const isPartiallyDone =
+              !isCompletedToday &&
+              (quest.status === "in_progress" || (quest.last_completed_date === todayStr && quest.status !== "completed")) &&
+              ((Number(quest.penalty_config?.accumulated_seconds) || 0) > 0 || (Number(quest.actual_duration_minutes) || 0) > 0);
+
+            const partialSeconds = isPartiallyDone
+              ? (Number(quest.penalty_config?.accumulated_seconds) ?? ((Number(quest.actual_duration_minutes) || 0) * 60))
+              : 0;
+            const targetDurationSeconds = (quest.estimated_duration_minutes || 60) * 60;
+            const partialPercent = Math.min(100, Math.round((partialSeconds / targetDurationSeconds) * 100));
+
             // State 1: Completed today and locked (needs repeat unlock)
             const isCompletedLocked = isRecurring && isCompletedToday && !isRepeatUnlocked;
 
@@ -1450,6 +1483,11 @@ export function QuestList({
                           <span className="text-[8.5px] font-mono font-bold uppercase px-1.5 py-0.2 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-500/40 flex items-center gap-1">
                             <CheckCircle2 className="w-2.5 h-2.5 text-emerald-400" />
                             COMPLETED TODAY ◆
+                          </span>
+                        ) : isPartiallyDone ? (
+                          <span className="text-[8.5px] font-mono font-bold uppercase px-1.5 py-0.2 rounded bg-cyan-950/90 text-cyan-300 border border-cyan-400/60 shadow-[0_0_8px_rgba(0,229,255,0.25)] flex items-center gap-1 animate-pulse">
+                            <Clock className="w-2.5 h-2.5 text-cyan-400" />
+                            IN PROGRESS: {formatSecondsToDisplay(partialSeconds)} / {quest.estimated_duration_minutes}m ({partialPercent}%)
                           </span>
                         ) : isOffDayLocked ? (
                           <span className="text-[8.5px] font-mono font-bold uppercase px-1.5 py-0.2 rounded bg-amber-950/70 text-amber-300 border border-amber-500/40 flex items-center gap-1">
@@ -1520,9 +1558,11 @@ export function QuestList({
                             className={`p-1.5 rounded-lg border transition ${
                               isCurrentQuestActive
                                 ? "bg-cyan-950/80 border-cyan-400 text-cyan-300 shadow-[0_0_10px_rgba(0,229,255,0.4)] animate-pulse"
+                                : isPartiallyDone
+                                ? "bg-cyan-950/70 border-cyan-400/80 text-cyan-300 hover:border-cyan-300 shadow-[0_0_8px_rgba(0,229,255,0.25)]"
                                 : "bg-slate-900 border-slate-700 text-slate-400 hover:text-cyan-400 hover:border-cyan-500/40"
                             }`}
-                            title={isCurrentQuestActive ? "Resume active session" : "Start session"}
+                            title={isCurrentQuestActive ? "Resume active session" : isPartiallyDone ? "Resume in-progress session" : "Start session"}
                           >
                             {isCurrentQuestActive ? (
                               <Clock className="w-3.5 h-3.5 text-cyan-300 animate-spin" />
@@ -1614,6 +1654,13 @@ export function QuestList({
                         <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-500/50 flex items-center gap-1 shadow-[0_0_10px_rgba(16,185,129,0.25)]">
                           <CheckCircle2 className="w-3 h-3 text-emerald-400" />
                           LOCKED // COMPLETED TODAY ◆
+                        </span>
+                      )}
+
+                      {isPartiallyDone && (
+                        <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-cyan-950/90 text-cyan-300 border border-cyan-400/60 shadow-[0_0_10px_rgba(0,229,255,0.25)] flex items-center gap-1 animate-pulse">
+                          <Clock className="w-3 h-3 text-cyan-400" />
+                          IN PROGRESS: {formatSecondsToDisplay(partialSeconds)} / {quest.estimated_duration_minutes}m ({partialPercent}%)
                         </span>
                       )}
 
@@ -1738,18 +1785,21 @@ export function QuestList({
                         <button
                           type="button"
                           onClick={(e) => handleToggleQuest(e, quest)}
-                          className={`p-2 rounded-xl border transition ${
+                          className={`p-2 rounded-xl border transition flex items-center gap-1.5 ${
                             isCurrentQuestActive
                               ? "bg-cyan-950/80 border-cyan-400 text-cyan-300 shadow-[0_0_12px_rgba(0,229,255,0.4)] animate-pulse"
+                              : isPartiallyDone
+                              ? "bg-cyan-950/70 border-cyan-400/80 text-cyan-300 hover:border-cyan-300 shadow-[0_0_10px_rgba(0,229,255,0.25)]"
                               : "bg-slate-900 border-slate-700 text-slate-400 hover:text-cyan-400 hover:border-cyan-500/40"
                           }`}
-                          title={isCurrentQuestActive ? "Active Directive in Progress — Click to Resume UI" : "Start Timed Session"}
+                          title={isCurrentQuestActive ? "Active Directive in Progress — Click to Resume UI" : isPartiallyDone ? "Resume in-progress directive" : "Start Timed Session"}
                         >
                           {isCurrentQuestActive ? (
                             <Clock className="w-4 h-4 text-cyan-300 animate-spin" />
                           ) : (
                             <Play className="w-4 h-4 fill-current" />
                           )}
+                          {isPartiallyDone && <span className="font-mono text-xs font-bold pr-0.5">RESUME</span>}
                         </button>
 
                         <button

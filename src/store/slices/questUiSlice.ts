@@ -85,25 +85,34 @@ export const questUiSlice = createSlice({
     },
     restoreQuestSession: (state, action: PayloadAction<any>) => {
       const data = action.payload;
-      const quest = data.quest_data || {
-        id: data.session_id,
-        user_id: "",
-        title: data.title,
-        classification: "scheduled",
-        category: data.category || "career",
-        start_date: new Date().toISOString().split("T")[0],
-        recurrence: "none",
-        recurrence_days: [],
-        estimated_duration_minutes: data.target_minutes || 60,
-        priority: "medium",
-        difficulty: "Recruit",
-        attribute_rewards: {},
-        xp_reward: 50,
-        penalty_config: {},
-        status: "in_progress",
-        is_manual: true,
-        is_fun: data.is_fun || false,
-      };
+      const quest = data.quest_data
+        ? { ...data.quest_data }
+        : {
+            id: data.session_id,
+            user_id: "",
+            title: data.title,
+            classification: "scheduled",
+            category: data.category || "career",
+            start_date: new Date().toISOString().split("T")[0],
+            recurrence: "none",
+            recurrence_days: [],
+            estimated_duration_minutes: data.target_minutes || 60,
+            priority: "medium",
+            difficulty: "Recruit",
+            attribute_rewards: {},
+            xp_reward: 50,
+            penalty_config: {},
+            status: "in_progress",
+            is_manual: true,
+            is_fun: data.is_fun || false,
+          };
+
+      if (data.base_accumulated_seconds !== undefined) {
+        quest.penalty_config = {
+          ...quest.penalty_config,
+          accumulated_seconds: data.base_accumulated_seconds,
+        };
+      }
 
       const basePhys = Number(data.current_profile_physical ?? data.physical_fatigue ?? data.initialPhysicalFatigue ?? 0);
       const baseMent = Number(data.current_profile_mental ?? data.mental_fatigue ?? data.initialMentalFatigue ?? 0);

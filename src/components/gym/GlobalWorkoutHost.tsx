@@ -71,7 +71,15 @@ export function GlobalWorkoutHost() {
     async function restoreSessionFromCloud() {
       try {
         const session = await getActiveSessionAction();
-        if (!isMounted || !session) return;
+        if (!isMounted) return;
+
+        if (!session) {
+          // If session was completed or paused on another device, clear local active state
+          if (isQuestActive) {
+            dispatch(endQuestSession());
+          }
+          return;
+        }
 
         const isWorkout =
           session.type === "workout" ||
@@ -92,8 +100,19 @@ export function GlobalWorkoutHost() {
       restoreSessionFromCloud();
     }
 
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        restoreSessionFromCloud();
+      }
+    };
+
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+
     return () => {
       isMounted = false;
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
     };
   }, [isWorkoutActive, isQuestActive, dispatch]);
 
@@ -237,11 +256,27 @@ export function GlobalWorkoutHost() {
   // C. QUEST PIPELINE: Universal Minimized Floating Capsule with Live Fatigue
   // ---------------------------------------------------------------------------
   if (isQuestActive && isQuestMinimized && activeQuest) {
-    const elapsedMins = Math.floor(questElapsedSeconds / 60);
-    const elapsedSecsRem = questElapsedSeconds % 60;
-    const timeFormatted = `${String(elapsedMins).padStart(2, "0")}:${String(elapsedSecsRem).padStart(2, "0")}`;
     const targetMins = activeQuest.estimated_duration_minutes || 60;
-    const isOvertime = elapsedMins > targetMins;
+    const targetSecs = targetMins * 60;
+
+    const todayStr = new Date().toISOString().split("T")[0];
+    const isPartiallyDoneToday =
+      (activeQuest.status === "in_progress" || activeQuest.last_completed_date === todayStr) &&
+      activeQuest.status !== "completed";
+    const previousDoneSeconds = isPartiallyDoneToday
+      ? (Number(activeQuest.penalty_config?.accumulated_seconds) ?? ((Number(activeQuest.actual_duration_minutes) || 0) * 60))
+      : 0;
+
+    const totalCumulativeSecs = previousDoneSeconds + questElapsedSeconds;
+    const totalCumulativeMins = Math.floor(totalCumulativeSecs / 60);
+    const isOvertime = totalCumulativeSecs >= targetSecs;
+
+    const dispHrs = Math.floor(totalCumulativeSecs / 3600);
+    const dispMins = Math.floor((totalCumulativeSecs % 3600) / 60);
+    const dispSecs = totalCumulativeSecs % 60;
+    const timeFormatted = dispHrs > 0
+      ? `${String(dispHrs).padStart(2, "0")}:${String(dispMins).padStart(2, "0")}:${String(dispSecs).padStart(2, "0")}`
+      : `${String(dispMins).padStart(2, "0")}:${String(dispSecs).padStart(2, "0")}`;
 
     const isMeditationQuest =
       activeQuest.category === "meditation" ||
@@ -254,9 +289,9 @@ export function GlobalWorkoutHost() {
     );
     const isPureFunQuest = Boolean(activeQuest.is_fun && (!funHasGrowth || linkedAttrs.length === 0));
 
-    const overtimeSecs = Math.max(0, questElapsedSeconds - targetMins * 60);
+    const overtimeSecs = Math.max(0, totalCumulativeSecs - targetSecs);
     const liveDrainXp = Math.round(overtimeSecs * 0.50);
-    const overtimeBlocks = Math.floor((elapsedMins - targetMins) / 5);
+    const overtimeBlocks = Math.floor(Math.max(0, totalCumulativeMins - targetMins) / 5);
     const meditationSurgePercent = overtimeBlocks * 10;
 
     const totalMental = questUiState.currentMentalFatigue;
@@ -348,7 +383,7 @@ export function GlobalWorkoutHost() {
                     : "bg-cyan-950/50 text-cyan-300 border-cyan-500/30"
                 }`}
               >
-                ⏱ {timeFormatted} {isOvertime ? `(+${elapsedMins - targetMins}m)` : ""}
+                ⏱ {timeFormatted} {isOvertime ? `(+${totalCumulativeMins - targetMins}m)` : ""}
               </span>
             </div>
 

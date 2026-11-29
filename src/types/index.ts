@@ -307,6 +307,8 @@ export interface Quest {
   penalty_config: {
     xp?: number;
     discipline?: number;
+    accumulated_seconds?: number;
+    last_paused_at?: string;
   };
   status: QuestStatus;
   is_manual: boolean;
@@ -324,6 +326,7 @@ export interface UniversalSessionState {
   title: string;
   started_at: string;
   target_minutes: number;
+  base_accumulated_seconds?: number;
   is_fun?: boolean;
   linked_attributes?: AttributeType[];
   category?: QuestCategory;

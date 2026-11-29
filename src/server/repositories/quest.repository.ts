@@ -37,9 +37,14 @@ export class QuestRepository {
           questObj.last_completed_date ||
           (questObj.completed_at ? questObj.completed_at.split("T")[0] : null);
 
-        if (lastDoneDate !== todayStr && questObj.status === "completed") {
-          // Stale completion from an earlier day: reset to pending for today
+        if (lastDoneDate !== todayStr && (questObj.status === "completed" || questObj.status === "in_progress")) {
+          // Stale completion or in_progress from an earlier day: reset to pending for today
           questObj.status = "pending";
+          questObj.actual_duration_minutes = 0;
+          if (questObj.penalty_config) {
+            delete questObj.penalty_config.accumulated_seconds;
+            delete questObj.penalty_config.last_paused_at;
+          }
           resetQuestIds.push(questObj.id);
         }
       }
@@ -51,7 +56,7 @@ export class QuestRepository {
     if (resetQuestIds.length > 0) {
       supabase
         .from("quests")
-        .update({ status: "pending", updated_at: new Date().toISOString() })
+        .update({ status: "pending", actual_duration_minutes: 0, updated_at: new Date().toISOString() })
         .in("id", resetQuestIds)
         .then();
     }
@@ -102,11 +107,11 @@ export class QuestRepository {
   static async completeQuest(
     userId: string,
     questId: string,
-    actualDurationMinutes?: number,
+    actualDurationSeconds?: number,
     options?: { isRepeatSession?: boolean; isOffDaySession?: boolean }
   ): Promise<{ quest: Quest; rpgRewards: any }> {
     const supabase = await createClient();
-    
+
     // 1. Fetch current quest to get rewards and status
     const { data: quest, error: fetchError } = await supabase
       .from("quests")
@@ -125,13 +130,30 @@ export class QuestRepository {
       quest.last_completed_date ||
       (quest.completed_at ? quest.completed_at.split("T")[0] : null);
 
-    if (isRecurring && lastDoneDate === todayStr && !options?.isRepeatSession) {
+    if (isRecurring && lastDoneDate === todayStr && quest.status === "completed" && !options?.isRepeatSession) {
       throw new Error("This recurring directive has already been completed today. Tap 'Unlock Repeat Session' to push your limits!");
     } else if (!isRecurring && quest.status === "completed") {
       throw new Error("Quest has already been completed");
     }
 
-    const duration = actualDurationMinutes || quest.estimated_duration_minutes;
+    // Previous duration accumulated earlier today if partially done (in exact seconds)
+    const isContinuingToday =
+      quest.status === "in_progress" || (quest.status !== "completed" && lastDoneDate === todayStr);
+    const previousSeconds = isContinuingToday
+      ? (Number(quest.penalty_config?.accumulated_seconds) ?? ((Number(quest.actual_duration_minutes) || 0) * 60))
+      : 0;
+
+    let sessionSeconds: number;
+    if (actualDurationSeconds !== undefined) {
+      sessionSeconds = Math.max(1, Math.round(actualDurationSeconds));
+    } else {
+      sessionSeconds = Math.max(60, Math.round(((quest.estimated_duration_minutes || 45) * 60) - previousSeconds));
+    }
+
+    const totalSeconds = previousSeconds + sessionSeconds;
+    const totalMinutes = Math.round(totalSeconds / 60);
+    const sessionDurationMinutes = sessionSeconds / 60;
+    const targetRemainingForSession = Math.max(0.1, (quest.estimated_duration_minutes || 45) - (previousSeconds / 60));
 
     // 2. Fetch current profile for fatigue telemetry & passive decay
     const profile = await PlayerRepository.getProfile(userId);
@@ -163,10 +185,10 @@ export class QuestRepository {
         Date.now() - new Date(sessionState.grace_coin_consumed_at).getTime() < 3 * 3600 * 1000)
     );
 
-    // 3. Compute fatigue delta & overtime surge
+    // 3. Compute fatigue delta & overtime surge for this final session
     const fatigueDelta = calculateSessionFatigueDelta({
-      durationMinutes: duration,
-      targetMinutes: quest.estimated_duration_minutes,
+      durationMinutes: sessionDurationMinutes,
+      targetMinutes: targetRemainingForSession,
       isFun: quest.is_fun || false,
       linkedAttributes: Object.keys(quest.attribute_rewards || {}) as AttributeType[],
       category: isMeditation ? "meditation" : quest.category,
@@ -226,11 +248,16 @@ export class QuestRepository {
     }
 
     // 5. Update quest status & record completion date
+    const currentPenaltyConfig = (quest.penalty_config as any) || {};
     const updatePayload: Record<string, any> = {
       status: "completed",
       completed_at: new Date().toISOString(),
       last_completed_date: todayStr,
-      actual_duration_minutes: duration,
+      actual_duration_minutes: totalMinutes,
+      penalty_config: {
+        ...currentPenaltyConfig,
+        accumulated_seconds: totalSeconds,
+      },
     };
 
     let updatedQuest: any = null;
@@ -273,8 +300,8 @@ export class QuestRepository {
     const repeatTag = options?.isRepeatSession
       ? " [REPEAT UNLOCKED: +25% Fatigue Rate & 1.25x Attribute Boost Applied]"
       : options?.isOffDaySession
-      ? " [OFF-DAY UNLOCKED]"
-      : "";
+        ? " [OFF-DAY UNLOCKED]"
+        : "";
     const rpgRewards = await PlayerRepository.grantXpAndAttributes({
       userId,
       xpDelta: finalXpDelta,
@@ -285,6 +312,183 @@ export class QuestRepository {
     });
 
     return { quest: updatedQuest as Quest, rpgRewards };
+  }
+
+  static async savePartialProgress(
+    userId: string,
+    questId: string,
+    chunkSeconds: number
+  ): Promise<{ success: boolean; accumulatedSeconds: number; accumulatedMinutes: number }> {
+    const supabase = await createClient();
+
+    // 1. Fetch current quest
+    const { data: quest, error: fetchError } = await supabase
+      .from("quests")
+      .select("*")
+      .eq("id", questId)
+      .eq("user_id", userId)
+      .single();
+
+    if (fetchError || !quest) {
+      throw new Error("Quest not found or does not belong to user");
+    }
+
+    if (quest.status === "completed") {
+      throw new Error("Quest is already completed for today");
+    }
+
+    const todayStr = new Date().toISOString().split("T")[0];
+    const lastDoneDate =
+      quest.last_completed_date ||
+      (quest.completed_at ? quest.completed_at.split("T")[0] : null);
+
+    // If recurring quest and was active on an earlier day, reset previous duration
+    const isContinuingToday =
+      quest.status === "in_progress" || lastDoneDate === todayStr;
+    const previousSeconds = isContinuingToday
+      ? (Number(quest.penalty_config?.accumulated_seconds) ?? ((Number(quest.actual_duration_minutes) || 0) * 60))
+      : 0;
+
+    const validChunkSeconds = Math.max(1, Math.round(chunkSeconds));
+    const newTotalSeconds = previousSeconds + validChunkSeconds;
+    const newAccumulatedMinutes = Math.floor(newTotalSeconds / 60);
+    const chunkMinutesFraction = validChunkSeconds / 60;
+
+    // 2. Fetch current profile for fatigue telemetry & passive decay
+    const profile = await PlayerRepository.getProfile(userId);
+    const attrs = await PlayerRepository.getAttributes(userId);
+    const decay = calculatePassiveFatigueDecay(
+      profile?.last_fatigue_update_at,
+      profile?.mental_fatigue,
+      profile?.physical_fatigue,
+      undefined,
+      {
+        hunterLevel: profile?.current_level,
+        rank: profile?.rank,
+        vitality: attrs?.vitality,
+        endurance: attrs?.endurance,
+        mentality: attrs?.mentality,
+        discipline: attrs?.discipline,
+        lastHydrationSurgeAt: profile?.last_hydration_surge_at,
+      }
+    );
+
+    const sessionState = (profile?.active_session_state as any) || {};
+    const isMeditation =
+      quest.category === "meditation" ||
+      quest.description?.includes("[MEDITATION_PROTOCOL]") ||
+      quest.title.toLowerCase().includes("meditat");
+    const graceCoinSpent = Boolean(
+      sessionState.grace_coin_consumed_for_session === quest.id ||
+      (sessionState.grace_coin_consumed_at &&
+        Date.now() - new Date(sessionState.grace_coin_consumed_at).getTime() < 3 * 3600 * 1000)
+    );
+
+    // 3. Compute fatigue delta for chunkMinutesFraction
+    const targetRemainingMinutes = Math.max(0.1, (quest.estimated_duration_minutes || 60) - (previousSeconds / 60));
+    const fatigueDelta = calculateSessionFatigueDelta({
+      durationMinutes: chunkMinutesFraction,
+      targetMinutes: targetRemainingMinutes,
+      isFun: quest.is_fun || false,
+      linkedAttributes: Object.keys(quest.attribute_rewards || {}) as AttributeType[],
+      category: isMeditation ? "meditation" : quest.category,
+      currentMentalFatigue: decay.newMentalFatigue,
+      currentPhysicalFatigue: decay.newPhysicalFatigue,
+      hunterLevel: profile?.current_level,
+      endurance: attrs?.endurance,
+      vitality: attrs?.vitality,
+      discipline: attrs?.discipline,
+      mentality: attrs?.mentality,
+      priority: quest.priority,
+      difficulty: quest.difficulty,
+      graceCoinSpent,
+    });
+
+    const domain = determineTaskDomain(
+      Object.keys(quest.attribute_rewards || {}) as AttributeType[],
+      isMeditation ? "meditation" : quest.category
+    );
+
+    const effMentalDelta = Number(fatigueDelta.mentalDelta.toFixed(2));
+    const effPhysicalDelta = Number(fatigueDelta.physicalDelta.toFixed(2));
+
+    let newMental: number;
+    let newPhysical: number;
+
+    if (isMeditation || quest.is_fun) {
+      newMental = Math.min(100, Math.max(0, Number(((profile?.mental_fatigue ?? 0) + effMentalDelta).toFixed(2))));
+      newPhysical = Math.min(100, Math.max(0, Number((decay.newPhysicalFatigue + effPhysicalDelta).toFixed(2))));
+    } else if (domain === "mental") {
+      newMental = Math.min(100, Math.max(0, Number(((profile?.mental_fatigue ?? 0) + effMentalDelta).toFixed(2))));
+      newPhysical = Math.min(100, Math.max(0, Number((decay.newPhysicalFatigue + effPhysicalDelta).toFixed(2))));
+    } else if (domain === "physical") {
+      newPhysical = Math.min(100, Math.max(0, Number(((profile?.physical_fatigue ?? 0) + effPhysicalDelta).toFixed(2))));
+      newMental = Math.min(100, Math.max(0, Number((decay.newMentalFatigue + effMentalDelta).toFixed(2))));
+    } else {
+      newMental = Math.min(100, Math.max(0, Number(((profile?.mental_fatigue ?? 0) + effMentalDelta).toFixed(2))));
+      newPhysical = Math.min(100, Math.max(0, Number(((profile?.physical_fatigue ?? 0) + effPhysicalDelta).toFixed(2))));
+    }
+
+    // 4. Update quest status & accumulated duration down to the exact second
+    const currentPenaltyConfig = (quest.penalty_config as any) || {};
+    const updatePayload: Record<string, any> = {
+      status: "in_progress",
+      last_completed_date: todayStr,
+      actual_duration_minutes: newAccumulatedMinutes,
+      penalty_config: {
+        ...currentPenaltyConfig,
+        accumulated_seconds: newTotalSeconds,
+        last_paused_at: new Date().toISOString(),
+      },
+      updated_at: new Date().toISOString(),
+    };
+
+    const { error: updateError } = await supabase
+      .from("quests")
+      .update(updatePayload)
+      .eq("id", questId);
+
+    if (updateError) {
+      delete updatePayload.last_completed_date;
+      await supabase
+        .from("quests")
+        .update(updatePayload)
+        .eq("id", questId);
+    }
+
+    // 5. Update player fatigue levels & clear active runtime session
+    await supabase
+      .from("profiles")
+      .update({
+        mental_fatigue: newMental,
+        physical_fatigue: newPhysical,
+        last_fatigue_update_at: new Date().toISOString(),
+        active_session_state: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", userId);
+
+    // 6. Record log entry in RPG ledger with exact seconds
+    const formatSecs = (totalSecs: number) => {
+      const m = Math.floor(totalSecs / 60);
+      const s = totalSecs % 60;
+      return s > 0 ? `${m}m ${s}s` : `${m}m`;
+    };
+
+    await PlayerRepository.grantXpAndAttributes({
+      userId,
+      xpDelta: 0,
+      attrDeltas: {},
+      sourceType: "quest_partial_progress",
+      sourceId: questId,
+      notes: `Paused session: +${formatSecs(validChunkSeconds)} logged on '${quest.title}' (${formatSecs(newTotalSeconds)}/${quest.estimated_duration_minutes || 60}m total). ${fatigueDelta.summaryMessage} (Fatigue: MNT ${newMental}% • PHY ${newPhysical}%)`,
+    });
+
+    return {
+      success: true,
+      accumulatedSeconds: newTotalSeconds,
+      accumulatedMinutes: newAccumulatedMinutes,
+    };
   }
 
   static async deleteQuest(userId: string, questId: string): Promise<boolean> {

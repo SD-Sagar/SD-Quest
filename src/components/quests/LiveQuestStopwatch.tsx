@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
-import { completeQuestAction } from "@/server/actions/quest.actions";
+import { completeQuestAction, savePartialQuestProgressAction } from "@/server/actions/quest.actions";
 import {
   saveActiveSessionAction,
   clearActiveSessionAction,
@@ -142,12 +142,21 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
           }
         } else if (!startTimeIso && !quest.started_at) {
           // Register fresh session in Supabase for cross-device & offline tracking
+          const today = new Date().toISOString().split("T")[0];
+          const isContinuingToday =
+            (quest.status === "in_progress" || quest.last_completed_date === today) &&
+            quest.status !== "completed";
+          const initialPreviousSeconds = isContinuingToday
+            ? (Number(quest.penalty_config?.accumulated_seconds) ?? ((Number(quest.actual_duration_minutes) || 0) * 60))
+            : 0;
+
           await saveActiveSessionAction({
             session_id: quest.id,
             type: "quest",
             title: quest.title,
             started_at: sessionStart,
             target_minutes: estimatedMinutes,
+            base_accumulated_seconds: initialPreviousSeconds,
             is_fun: quest.is_fun || false,
             linked_attributes: Object.keys(quest.attribute_rewards || {}),
             category: quest.category,
@@ -207,15 +216,51 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
     return () => clearInterval(interval);
   }, [isRunning, startTimeIso]);
 
-  const minutes = Math.floor(seconds / 60);
-  const displaySeconds = seconds % 60;
-  const timeFormatted = `${String(minutes).padStart(2, "0")}:${String(
-    displaySeconds
-  ).padStart(2, "0")}`;
+  const formatSecondsToDisplay = (totalSecs: number) => {
+    const hrs = Math.floor(totalSecs / 3600);
+    const mins = Math.floor((totalSecs % 3600) / 60);
+    const secs = totalSecs % 60;
+    if (hrs > 0) {
+      return `${hrs}h ${mins}m ${secs}s`;
+    }
+    if (mins > 0) {
+      return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+    }
+    return `${secs}s`;
+  };
 
-  const diffMinutes = minutes - estimatedMinutes;
-  const isOvertime = diffMinutes > 0;
-  const hoursSlept = Number((minutes / 60).toFixed(2));
+  const formatClockTime = (totalSecs: number) => {
+    const hrs = Math.floor(totalSecs / 3600);
+    const mins = Math.floor((totalSecs % 3600) / 60);
+    const secs = totalSecs % 60;
+    if (hrs > 0) {
+      return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    }
+    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  };
+
+  const todayStr = new Date().toISOString().split("T")[0];
+  const isPartiallyDoneToday =
+    (quest.status === "in_progress" || quest.last_completed_date === todayStr) &&
+    quest.status !== "completed";
+  const previousDoneSeconds = isPartiallyDoneToday
+    ? (Number(quest.penalty_config?.accumulated_seconds) ?? ((Number(quest.actual_duration_minutes) || 0) * 60))
+    : 0;
+
+  const minutes = Math.floor(seconds / 60);
+  const totalCumulativeSeconds = previousDoneSeconds + seconds;
+  const totalCumulativeMinutes = Math.floor(totalCumulativeSeconds / 60);
+  const targetDurationSeconds = estimatedMinutes * 60;
+  const isOvertime = isSleepQuest
+    ? seconds > targetDurationSeconds
+    : totalCumulativeSeconds >= targetDurationSeconds;
+
+  const overtimeSeconds = Math.max(0, totalCumulativeSeconds - targetDurationSeconds);
+  const diffMinutes = Math.floor(overtimeSeconds / 60);
+  const hoursSlept = Number((seconds / 3600).toFixed(2));
+
+  const timeFormatted = formatClockTime(seconds);
+  const totalCumulativeTimeFormatted = formatClockTime(totalCumulativeSeconds);
 
   // Unified single source of truth from Redux (maintained by GlobalWorkoutHost)
   const currentLiveMental =
@@ -224,8 +269,24 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
     reduxQuestState.currentPhysicalFatigue ?? baseProfilePhysical;
 
   // Live EXP Drain calculation for unshielded pure fun (-0.50 XP/sec)
-  const overtimeSeconds = Math.max(0, seconds - estimatedMinutes * 60);
   const liveDrainedXp = Number((overtimeSeconds * 0.5).toFixed(1));
+
+  const handleSavePartial = async () => {
+    if (isOvertime || isSleepQuest) return;
+    triggerHaptic("medium");
+    setLoading(true);
+
+    try {
+      await savePartialQuestProgressAction(quest.id, Math.max(1, seconds));
+      dispatch(endQuestSession());
+      onClose();
+      router.refresh();
+    } catch (err: any) {
+      console.error("Failed to save partial progress:", err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleSpendGraceCoin = async () => {
     triggerHaptic("heavy");
@@ -298,7 +359,7 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
     setLoading(true);
     try {
       await clearActiveSessionAction();
-      await completeQuestAction(quest.id, Math.max(1, minutes), {
+      await completeQuestAction(quest.id, Math.max(1, seconds), {
         isRepeatSession: reduxQuestState.isRepeatSession,
         isOffDaySession: reduxQuestState.isOffDaySession,
       });
@@ -458,6 +519,17 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
               ? `🎮 Pure Fun (No Stats): ${estimatedMinutes} Min • Overtime Strict Drain`
               : `Target Duration: ${estimatedMinutes} Min • ${quest.is_fun ? "Growth Fun Mode" : "Disciplined Objective"}`}
           </p>
+          {previousDoneSeconds > 0 && (
+            <div className="flex items-center justify-center gap-2 pt-1 text-[11px] font-mono text-cyan-300 flex-wrap">
+              <span className="px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-500/40">
+                Logged Earlier: <strong>{formatSecondsToDisplay(previousDoneSeconds)}</strong>
+              </span>
+              <span>•</span>
+              <span className="text-slate-400">
+                Remaining Quota: <strong>{formatSecondsToDisplay(Math.max(0, targetDurationSeconds - totalCumulativeSeconds))}</strong>
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Timer Circle */}
@@ -481,8 +553,13 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
           }`}
         >
           <span className="text-3xl sm:text-4xl font-black font-mono tracking-tight text-white mana-text-glow">
-            {timeFormatted}
+            {previousDoneSeconds > 0 ? totalCumulativeTimeFormatted : timeFormatted}
           </span>
+          {previousDoneSeconds > 0 && (
+            <span className="text-[10px] font-mono font-bold text-cyan-300">
+              Chunk: +{timeFormatted}
+            </span>
+          )}
           <span
             className={`text-[9.5px] font-bold font-mono uppercase tracking-widest mt-1 ${
               isSleepQuest
@@ -554,7 +631,7 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
               ) : (
                 <div className="flex items-center justify-between text-slate-300">
                   <span className="text-slate-400">STATUS:</span>
-                  <span className="text-cyan-300 font-bold">MINDFUL STASIS ({estimatedMinutes - minutes}m left)</span>
+                  <span className="text-cyan-300 font-bold">MINDFUL STASIS ({formatSecondsToDisplay(Math.max(0, targetDurationSeconds - totalCumulativeSeconds))} left)</span>
                 </div>
               )}
             </div>
@@ -614,7 +691,7 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
           ) : (
             <div className="flex items-center justify-between text-slate-300">
               <span className="text-slate-400">STATUS:</span>
-              <span className="text-cyan-300 font-bold">ON TARGET ({estimatedMinutes - minutes}m left)</span>
+              <span className="text-cyan-300 font-bold">ON TARGET ({formatSecondsToDisplay(Math.max(0, targetDurationSeconds - totalCumulativeSeconds))} left)</span>
             </div>
           )}
         </div>
@@ -624,26 +701,46 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
           <button
             type="button"
             onClick={() => setIsRunning(!isRunning)}
-            className="flex-1 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold transition flex items-center justify-center gap-1.5"
+            className="p-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold transition flex items-center justify-center shrink-0"
+            title={isRunning ? "Pause clock" : "Resume clock"}
           >
             {isRunning ? (
-              <>
-                <Pause className="w-3.5 h-3.5 text-amber-400" />
-                <span>PAUSE</span>
-              </>
+              <Pause className="w-4 h-4 text-amber-400" />
             ) : (
-              <>
-                <Play className="w-3.5 h-3.5 text-cyan-400" />
-                <span>RESUME</span>
-              </>
+              <Play className="w-4 h-4 text-cyan-400" />
             )}
           </button>
+
+          {!isSleepQuest && (
+            isOvertime ? (
+              <button
+                type="button"
+                disabled={true}
+                className="flex-1 py-2.5 px-2.5 rounded-xl border border-slate-800 bg-slate-950/80 text-slate-500 text-[11px] font-mono font-bold flex items-center justify-center gap-1.5 opacity-50 cursor-not-allowed select-none"
+                title={`Target quota reached (${estimatedMinutes}m). Overtime protocol is active — directive must be completed.`}
+              >
+                <Lock className="w-3.5 h-3.5 text-slate-500" />
+                <span>PAUSE LOCKED (OVERTIME)</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={loading || seconds < 1}
+                onClick={handleSavePartial}
+                className="flex-1 py-2.5 px-2.5 rounded-xl border border-amber-500/50 bg-slate-900 hover:bg-slate-800 text-amber-300 text-[11px] font-mono font-bold transition flex items-center justify-center gap-1.5 shadow-sm active:scale-95 disabled:opacity-40"
+                title="Save this chunk of progress down to the exact second. You can resume later today without lockout."
+              >
+                <Pause className="w-3.5 h-3.5 text-amber-400" />
+                <span>PAUSE CHUNK ({formatSecondsToDisplay(seconds)})</span>
+              </button>
+            )
+          )}
 
           <button
             type="button"
             disabled={loading}
             onClick={handleFinish}
-            className={`flex-2 py-2.5 px-4 rounded-xl text-xs font-black font-solo transition flex items-center justify-center gap-1.5 disabled:opacity-50 ${
+            className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-black font-solo transition flex items-center justify-center gap-1.5 disabled:opacity-50 ${
               isSleepQuest && hoursSlept >= 8.0 && hoursSlept <= 8.5
                 ? "bg-gradient-to-r from-cyan-400 to-blue-500 text-black shadow-[0_0_15px_#00e5ff] animate-pulse"
                 : isSleepQuest && hoursSlept < 4.0

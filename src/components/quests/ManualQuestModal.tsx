@@ -78,8 +78,13 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
       return; // Mandatory locked attributes for Meditation Protocol
     }
     if (selectedAttributes.includes(attr)) {
-      if (selectedAttributes.length > 1) {
+      if (isFun) {
+        // When Fun protocol is active, allow deselecting down to 0 attributes (Pure Fun mode)
         setSelectedAttributes(selectedAttributes.filter((a) => a !== attr));
+      } else {
+        if (selectedAttributes.length > 1) {
+          setSelectedAttributes(selectedAttributes.filter((a) => a !== attr));
+        }
       }
     } else {
       setSelectedAttributes([...selectedAttributes, attr]);
@@ -741,28 +746,75 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                     )}
                   </>
                 )}
-                <div className="flex flex-wrap gap-1.5">
-                  {ALL_ATTRIBUTES.map((attr) => {
-                    const isLocked =
-                      category === "meditation" &&
-                      (attr === "mentality" || attr === "discipline" || attr === "endurance");
-                    return (
-                      <button
-                        type="button"
-                        key={attr}
-                        onClick={() => toggleAttribute(attr)}
-                        className={`px-2.5 py-1 rounded-xl text-xs font-mono capitalize transition flex items-center gap-1 ${
-                          selectedAttributes.includes(attr)
-                            ? "bg-cyan-500/20 text-cyan-400 border border-cyan-500/40 shadow-sm"
-                            : "bg-slate-900 text-slate-500 border border-slate-800"
-                        } ${isLocked ? "cursor-not-allowed opacity-90 border-cyan-400" : ""}`}
-                      >
-                        {isLocked && <span className="text-[10px]">🔒</span>}
-                        <span>+{attr}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                {isFun && (
+                  <div className="flex items-center gap-1.5 pb-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic("light");
+                        setSelectedAttributes([]);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition flex items-center gap-1 ${
+                        selectedAttributes.length === 0
+                          ? "bg-purple-950 border border-purple-400 text-purple-300 shadow-[0_0_10px_rgba(168,85,247,0.35)]"
+                          : "bg-slate-900 text-slate-400 border border-slate-800 hover:text-white"
+                      }`}
+                    >
+                      <span>🎮 0 Stats (Pure Fun)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic("light");
+                        setSelectedAttributes(["discipline", "intelligence"]);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition flex items-center gap-1 ${
+                        selectedAttributes.length > 0
+                          ? "bg-cyan-950 border border-cyan-400 text-cyan-300 shadow-[0_0_10px_rgba(0,229,255,0.3)]"
+                          : "bg-slate-900 text-slate-400 border border-slate-800 hover:text-white"
+                      }`}
+                    >
+                      <span>⚡ Growth Fun (With Stats)</span>
+                    </button>
+                  </div>
+                )}
+
+                {isFun && selectedAttributes.length === 0 ? (
+                  <div className="p-3 rounded-2xl bg-purple-950/60 border border-purple-500/40 text-[11px] font-mono text-purple-200 space-y-1 shadow-[0_0_12px_rgba(168,85,247,0.2)]">
+                    <div className="font-bold text-white flex items-center gap-1.5">
+                      <span>🎮</span>
+                      <span>PURE RECREATION PROTOCOL ACTIVE</span>
+                    </div>
+                    <p className="text-slate-300 text-[10.5px] leading-relaxed">
+                      • <strong>0 Stat Growth</strong>: Dedicated to pure downtime, leisure, movies, or gaming.<br/>
+                      • <strong>100% Mental Purge</strong>: Relieves mental fatigue at maximum biological speed.<br/>
+                      • <strong>Overtime Strict Penalty</strong>: Exceeding scheduled duration triggers <strong>-0.50 XP/sec drain</strong> unless protected by a Grace Coin.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {ALL_ATTRIBUTES.map((attr) => {
+                      const isLocked =
+                        category === "meditation" &&
+                        (attr === "mentality" || attr === "discipline" || attr === "endurance");
+                      return (
+                        <button
+                          type="button"
+                          key={attr}
+                          onClick={() => toggleAttribute(attr)}
+                          className={`px-2.5 py-1 rounded-xl text-xs font-mono capitalize transition flex items-center gap-1 ${
+                            selectedAttributes.includes(attr)
+                              ? "bg-cyan-500/20 text-cyan-400 border border-cyan-500/40 shadow-sm"
+                              : "bg-slate-900 text-slate-500 border border-slate-800"
+                          } ${isLocked ? "cursor-not-allowed opacity-90 border-cyan-400" : ""}`}
+                        >
+                          {isLocked && <span className="text-[10px]">🔒</span>}
+                          <span>+{attr}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -778,7 +830,9 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                   </span>
                   <span className="text-[10.5px] text-slate-400 block font-hud">
                     {isFun
-                      ? "Recreational task: Fatigue is nearly null; accumulates 70% slower for linked stats."
+                      ? selectedAttributes.length === 0
+                        ? "Pure Fun: Zero stats, maximum mental purge, strict overtime drain if exceeded."
+                        : "Growth Fun: Exertion fatigue builds 70% slower with linked stats."
                       : "Standard task: Normal fatigue accumulation based on exertion."}
                   </span>
                 </div>
@@ -787,7 +841,11 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                 type="button"
                 onClick={() => {
                   triggerHaptic("light");
-                  setIsFun(!isFun);
+                  const nextFun = !isFun;
+                  setIsFun(nextFun);
+                  if (!nextFun && selectedAttributes.length === 0) {
+                    setSelectedAttributes(["discipline", "intelligence"]);
+                  }
                 }}
                 className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition shrink-0 ${
                   isFun
@@ -795,7 +853,7 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                     : "bg-slate-950 text-slate-400 border border-slate-700 hover:text-white"
                 }`}
               >
-                <span>{isFun ? "FUN ENABLED" : "STANDARD"}</span>
+                <span>{isFun ? (selectedAttributes.length === 0 ? "PURE FUN (0 STATS)" : "GROWTH FUN") : "STANDARD"}</span>
               </button>
             </div>
           </div>
@@ -815,9 +873,11 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                 Stat Rewards
               </span>
               <span className="text-slate-300 font-mono text-[11px]">
-                {Object.entries(calculatedRewards)
-                  .map(([k, v]) => `+${v} ${k.slice(0, 3)}`)
-                  .join(" • ")}
+                {Object.keys(calculatedRewards).length === 0
+                  ? "None (Pure Recreation • 0 Stats)"
+                  : Object.entries(calculatedRewards)
+                      .map(([k, v]) => `+${v} ${k.slice(0, 3)}`)
+                      .join(" • ")}
               </span>
             </div>
           </div>

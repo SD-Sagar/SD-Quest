@@ -25,7 +25,7 @@ export async function createQuestAction(questData: Partial<Quest> & { title: str
 
 export async function completeQuestAction(
   questId: string,
-  actualDurationMinutes?: number,
+  actualDurationSeconds?: number,
   options?: { isRepeatSession?: boolean; isOffDaySession?: boolean }
 ) {
   const supabase = await createClient();
@@ -37,7 +37,24 @@ export async function completeQuestAction(
     throw new Error("Unauthorized");
   }
 
-  const result = await QuestRepository.completeQuest(user.id, questId, actualDurationMinutes, options);
+  const result = await QuestRepository.completeQuest(user.id, questId, actualDurationSeconds, options);
+  revalidatePath("/");
+  revalidatePath("/quests");
+  revalidatePath("/calendar");
+  return result;
+}
+
+export async function savePartialQuestProgressAction(questId: string, chunkSeconds: number) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    throw new Error("Unauthorized");
+  }
+
+  const result = await QuestRepository.savePartialProgress(user.id, questId, chunkSeconds);
   revalidatePath("/");
   revalidatePath("/quests");
   revalidatePath("/calendar");
