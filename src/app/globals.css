@@ -170,13 +170,22 @@ button, a, input, select, textarea {
   border-radius: 4px;
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   box-shadow: 0 0 10px -2px rgba(0, 229, 255, 0.3);
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  touch-action: manipulation;
 }
 
-.solo-btn:hover {
-  background: #00e5ff;
-  color: #05070c;
-  box-shadow: 0 0 20px #00e5ff;
-  transform: translateY(-1px);
+@media (hover: hover) and (pointer: fine) {
+  .solo-btn:hover {
+    background: #00e5ff;
+    color: #05070c;
+    box-shadow: 0 0 20px #00e5ff;
+    transform: translateY(-1px);
+  }
+}
+
+.solo-btn:active {
+  transform: scale(0.97);
 }
 
 .solo-btn-secondary {
@@ -195,12 +204,21 @@ button, a, input, select, textarea {
   text-transform: uppercase;
   border-radius: 4px;
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  touch-action: manipulation;
 }
 
-.solo-btn-secondary:hover {
-  border-color: rgba(0, 229, 255, 0.6);
-  color: #ffffff;
-  background: rgba(0, 229, 255, 0.1);
+@media (hover: hover) and (pointer: fine) {
+  .solo-btn-secondary:hover {
+    border-color: rgba(0, 229, 255, 0.6);
+    color: #ffffff;
+    background: rgba(0, 229, 255, 0.1);
+  }
+}
+
+.solo-btn-secondary:active {
+  transform: scale(0.97);
 }
 
 /* Solo Leveling Bracket Stat Item */

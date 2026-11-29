@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, useMemo } from "react";
+import { useState, useTransition, useMemo, useRef } from "react";
 import {
   logPresetMealAction,
   deleteMealLogAction,
@@ -87,6 +87,11 @@ export function DailyFuelCard({
   const [activeTab, setActiveTab] = useState<FoodTab>("clean_staples");
   const [recentlyLoggedName, setRecentlyLoggedName] = useState<string | null>(null);
   const [isLedgerCollapsed, setIsLedgerCollapsed] = useState(false);
+
+  // Per-item pending registration counts and completion flash states
+  const [registeringItemCounts, setRegisteringItemCounts] = useState<Record<string, number>>({});
+  const [justLoggedState, setJustLoggedState] = useState<Record<string, { count: number; timerId: NodeJS.Timeout }>>({});
+  const batchCountsRef = useRef<Record<string, number>>({});
 
   // User Custom Foods & Hidden Presets state (synced with optimistic updates)
   const [customFoods, setCustomFoods] = useState<FoodItem[]>(() =>
@@ -236,13 +241,32 @@ export function DailyFuelCard({
     };
   }, [hiddenIds, customFoods]);
 
-  // Consume action
-  const handleConsumeItem = (item: PresetFoodItem) => {
+  // Consume action with instant haptic feedback, rapid tap queue & per-item pending indicator
+  const handleConsumeItem = async (item: PresetFoodItem) => {
     triggerHaptic(item.isPoisonous ? "heavy" : "medium");
     setRecentlyLoggedName(item.name);
     setTimeout(() => setRecentlyLoggedName(null), 2500);
 
-    startTransition(async () => {
+    // If there is an active completion flash timer for this item, cancel it immediately
+    if (justLoggedState[item.id]?.timerId) {
+      clearTimeout(justLoggedState[item.id].timerId);
+      setJustLoggedState((prev) => {
+        const copy = { ...prev };
+        delete copy[item.id];
+        return copy;
+      });
+    }
+
+    // Track total portions in current rapid tap sequence
+    batchCountsRef.current[item.id] = (batchCountsRef.current[item.id] || 0) + 1;
+
+    // Immediately increment registering count so button dims to "less glowing"
+    setRegisteringItemCounts((prev) => ({
+      ...prev,
+      [item.id]: (prev[item.id] || 0) + 1,
+    }));
+
+    try {
       await logPresetMealAction({
         log_date: dateStr,
         food_name: item.name,
@@ -255,7 +279,38 @@ export function DailyFuelCard({
         isPoisonous: item.isPoisonous,
         category: item.category,
       });
-    });
+    } catch (err) {
+      console.error("Failed to log food portion:", err);
+    } finally {
+      setRegisteringItemCounts((prev) => {
+        const currentCount = prev[item.id] || 1;
+        const newCount = currentCount - 1;
+        if (newCount <= 0) {
+          const copy = { ...prev };
+          delete copy[item.id];
+
+          const totalLogged = batchCountsRef.current[item.id] || 1;
+          delete batchCountsRef.current[item.id];
+
+          // Flash confirmation for 1 second, then restore full electric ready glow
+          const timerId = setTimeout(() => {
+            setJustLoggedState((jPrev) => {
+              const jCopy = { ...jPrev };
+              delete jCopy[item.id];
+              return jCopy;
+            });
+          }, 1000);
+
+          setJustLoggedState((jPrev) => ({
+            ...jPrev,
+            [item.id]: { count: totalLogged, timerId },
+          }));
+
+          return copy;
+        }
+        return { ...prev, [item.id]: newCount };
+      });
+    }
   };
 
   // Hide preset food (optimistic)
@@ -779,19 +834,64 @@ export function DailyFuelCard({
                 </div>
 
                 {/* 1-Tap Consume Button */}
-                <button
-                  type="button"
-                  disabled={isPending}
-                  onClick={() => handleConsumeItem(item)}
-                  className={`w-full py-2.5 text-[11px] font-bold transition flex items-center justify-center gap-1.5 ${
-                    item.isPoisonous
-                      ? "solo-btn-secondary border-red-500/50 text-red-300 hover:border-red-400 hover:bg-red-950/40"
-                      : "solo-btn"
-                  }`}
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>CONSUME 1 PORTION</span>
-                </button>
+                {(() => {
+                  const pendingCount = registeringItemCounts[item.id] || 0;
+                  const isRegistering = pendingCount > 0;
+                  const justLogged = justLoggedState[item.id];
+
+                  if (isRegistering) {
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => handleConsumeItem(item)}
+                        style={{ WebkitTapHighlightColor: "transparent" }}
+                        className={`w-full py-2.5 text-[11px] font-bold rounded flex items-center justify-center gap-1.5 transition-all select-none touch-manipulation active:scale-95 ${
+                          item.isPoisonous
+                            ? "bg-red-950/40 border border-red-900/60 text-red-300/80 shadow-none opacity-75"
+                            : "bg-slate-900/80 border border-slate-700/80 text-slate-300/90 shadow-none opacity-75"
+                        }`}
+                        title="Registration in progress. Tap to queue additional portions."
+                      >
+                        <span className="w-3 h-3 rounded-full border-2 border-cyan-400/30 border-t-cyan-400 animate-spin shrink-0" />
+                        <span className="font-mono tracking-wide">
+                          REGISTERING{pendingCount > 1 ? ` (${pendingCount})` : ""}...
+                        </span>
+                      </button>
+                    );
+                  }
+
+                  if (justLogged) {
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => handleConsumeItem(item)}
+                        style={{ WebkitTapHighlightColor: "transparent" }}
+                        className="w-full py-2.5 text-[11px] font-bold rounded flex items-center justify-center gap-1.5 transition-all select-none touch-manipulation active:scale-95 bg-emerald-950/40 border border-emerald-400/80 text-emerald-300 shadow-[0_0_14px_rgba(52,211,153,0.45)]"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span className="font-solo tracking-wider">
+                          {justLogged.count > 1 ? `${justLogged.count} PORTIONS LOGGED` : "PORTION LOGGED"}
+                        </span>
+                      </button>
+                    );
+                  }
+
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => handleConsumeItem(item)}
+                      style={{ WebkitTapHighlightColor: "transparent" }}
+                      className={`w-full py-2.5 text-[11px] font-bold rounded flex items-center justify-center gap-1.5 transition-all select-none touch-manipulation active:scale-95 ${
+                        item.isPoisonous
+                          ? "solo-btn-secondary border-red-500/60 text-red-300 shadow-[0_0_12px_rgba(239,68,68,0.3)] bg-red-950/20"
+                          : "solo-btn shadow-[0_0_12px_rgba(0,229,255,0.35)]"
+                      }`}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>CONSUME 1 PORTION</span>
+                    </button>
+                  );
+                })()}
               </div>
             ))}
           </div>
