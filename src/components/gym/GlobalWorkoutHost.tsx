@@ -14,7 +14,7 @@ import { getActiveSessionAction, clearActiveSessionAction, syncFatigueOnSessionA
 import { ActiveWorkoutModal } from "./ActiveWorkoutModal";
 import { LiveQuestStopwatch } from "@/components/quests/LiveQuestStopwatch";
 import { triggerHaptic } from "@/lib/utils";
-import { Dumbbell, Clock, Maximize2, X } from "lucide-react";
+import { Dumbbell, Clock, Maximize2, X, ChevronDown, ChevronUp } from "lucide-react";
 import { calculateSessionFatigueDelta, calculatePassiveFatigueDecay, determineTaskDomain } from "@/lib/calculations/fatigue";
 import { AttributeType } from "@/types";
 
@@ -33,6 +33,7 @@ export function GlobalWorkoutHost() {
   const questUiState = useAppSelector((state) => state.questUi);
   const [questElapsedSeconds, setQuestElapsedSeconds] = useState(0);
   const [surgeRemainingSecs, setSurgeRemainingSecs] = useState(0);
+  const [isQuestMicroPill, setIsQuestMicroPill] = useState(false);
 
   // Live cellular hydration surge listener
   useEffect(() => {
@@ -264,6 +265,68 @@ export function GlobalWorkoutHost() {
       isMeditationQuest ||
       (activeQuest.is_fun && (!funHasGrowth || linkedAttrs.length === 0));
 
+    if (isQuestMicroPill) {
+      return (
+        <div
+          style={{ position: "fixed" }}
+          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-[9999] w-[90%] sm:w-[92%] max-w-sm solo-notification-modal is-floating rounded-full py-1 px-2.5 sm:px-3 shadow-2xl flex items-center justify-between gap-2 text-white animate-in slide-in-from-bottom-3 font-hud border border-cyan-400/60 bg-[#070b14]/95 backdrop-blur-md cursor-pointer hover:border-cyan-300 transition-all select-none"
+          onClick={() => {
+            triggerHaptic("light");
+            setIsQuestMicroPill(false);
+          }}
+          title="Tap to expand controls"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-5 h-5 rounded-full bg-cyan-950 border border-cyan-400 flex items-center justify-center text-cyan-300 shadow-[0_0_8px_#00e5ff] shrink-0">
+              <Clock className="w-2.5 h-2.5 animate-pulse text-cyan-300" />
+            </div>
+            <span className="text-[10px] font-solo font-bold text-cyan-400 uppercase truncate max-w-[100px] sm:max-w-[150px]">
+              {activeQuest.title}
+            </span>
+            <span
+              className={`text-[9.5px] font-mono px-1.5 py-0.2 rounded border shrink-0 ${
+                isOvertime
+                  ? "bg-amber-950/80 text-amber-300 border-amber-500/50"
+                  : "bg-cyan-950/60 text-cyan-300 border-cyan-500/40"
+              }`}
+            >
+              ⏱ {timeFormatted}
+            </span>
+            <span className="text-[9px] font-mono text-slate-400 hidden xs:inline shrink-0">
+              M:{totalMental.toFixed(0)}%
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleResumeQuest();
+              }}
+              className="p-1 rounded-full bg-cyan-500/20 hover:bg-cyan-500/40 text-cyan-300 text-[9px] font-solo flex items-center gap-0.5 px-2 transition border border-cyan-500/30"
+              title="Resume Full Quest Screen"
+            >
+              <Maximize2 className="w-2.5 h-2.5" />
+              <span className="text-[9px]">UI</span>
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                triggerHaptic("light");
+                setIsQuestMicroPill(false);
+              }}
+              className="p-1 rounded-full text-slate-400 hover:text-white transition"
+              title="Expand Details"
+            >
+              <ChevronUp className="w-3.5 h-3.5 text-cyan-400" />
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div
         style={{ position: "fixed" }}
@@ -336,6 +399,17 @@ export function GlobalWorkoutHost() {
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic("light");
+              setIsQuestMicroPill(true);
+            }}
+            className="p-1.5 rounded-lg bg-slate-900 border border-slate-700/80 hover:border-cyan-400 text-slate-400 hover:text-cyan-300 transition"
+            title="Collapse to Micro-Pill (Free up bottom screen)"
+          >
+            <ChevronDown className="w-3.5 h-3.5" />
+          </button>
           <button
             type="button"
             onClick={handleResumeQuest}

@@ -28,7 +28,7 @@ export default async function GymPage() {
   return (
     <div className="min-h-screen bg-[#07080b] text-slate-100 selection:bg-cyan-500 selection:text-black">
       <DesktopNavbar enableGym={isGymEnabled} />
-      <main className="max-w-5xl mx-auto px-3 sm:px-6 py-3 sm:py-6 pb-28 md:pb-12 space-y-3.5 sm:space-y-6">
+      <main className="max-w-5xl mx-auto px-3 sm:px-6 py-3 sm:py-6 pb-44 md:pb-12 space-y-3.5 sm:space-y-6">
         {/* Sleek Mobile Header vs Detailed Desktop Header */}
         <div className="flex items-center justify-between gap-2 border-b border-cyan-950/40 pb-2.5 sm:border-0 sm:pb-0">
           <div>

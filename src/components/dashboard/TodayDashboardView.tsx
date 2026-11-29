@@ -255,7 +255,7 @@ export function TodayDashboardView({
       <DesktopNavbar enableGym={isGymEnabled} />
 
       {/* Main Content Area */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 sm:py-5 relative z-10 pb-28 md:pb-12">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 sm:py-5 relative z-10 pb-44 md:pb-12">
         {/* Mobile Header Banner */}
         <div className="md:hidden flex items-center justify-between pb-3 border-b border-cyan-950/40 mb-3">
           <BrandLogo variant="horizontal" size="sm" />

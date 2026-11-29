@@ -32,7 +32,7 @@ export default async function SettingsPage() {
   return (
     <div className="min-h-screen bg-[#07080b] text-slate-100 selection:bg-cyan-500 selection:text-black">
       <DesktopNavbar enableGym={isGymEnabled} />
-      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-6 pb-28 md:pb-12 space-y-6">
+      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-6 pb-44 md:pb-12 space-y-6">
         {/* Navigation Bar / Back to Dashboard */}
         <div className="flex items-center justify-between gap-3">
           <Link

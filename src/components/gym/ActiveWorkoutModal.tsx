@@ -69,6 +69,8 @@ import {
   Sparkles,
   Minimize2,
   Maximize2,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { DayOfWeek, EquipmentInventory, Profile, HunterRank } from "@/types";
 
@@ -81,6 +83,7 @@ export function ActiveWorkoutModal({ userProfile }: ActiveWorkoutModalProps = {}
   const dispatch = useAppDispatch();
   const session = useAppSelector((state) => state.workoutUi);
   const [isPending, startTransition] = useTransition();
+  const [isMicroPill, setIsMicroPill] = useState(false);
 
   // Local inputs for current set
   const [inputWeight, setInputWeight] = useState(15.0);
@@ -324,6 +327,63 @@ export function ActiveWorkoutModal({ userProfile }: ActiveWorkoutModalProps = {}
   // MINIMIZED FLOATING PIP MANA CAPSULE (Permits Browsing Dashboard / Other Tabs)
   // ---------------------------------------------------------------------------
   if (session.isActive && session.isMinimized) {
+    if (isMicroPill) {
+      return (
+        <div
+          style={{ position: "fixed" }}
+          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-[9999] w-[90%] sm:w-[92%] max-w-sm solo-notification-modal is-floating rounded-full py-1 px-2.5 sm:px-3 shadow-2xl flex items-center justify-between gap-2 text-white animate-in slide-in-from-bottom-3 font-hud border border-cyan-400/60 bg-[#070b14]/95 backdrop-blur-md cursor-pointer hover:border-cyan-300 transition-all select-none"
+          onClick={() => {
+            triggerHaptic("light");
+            setIsMicroPill(false);
+          }}
+          title="Tap to expand controls"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-5 h-5 rounded-full bg-cyan-950 border border-cyan-400 flex items-center justify-center text-cyan-300 shadow-[0_0_8px_#00e5ff] shrink-0">
+              <Dumbbell className="w-2.5 h-2.5 animate-pulse" />
+            </div>
+            <span className="text-[10px] font-solo font-bold text-cyan-400 uppercase truncate max-w-[100px] sm:max-w-[150px]">
+              {session.isSingleExercise ? "SOLO" : session.title}
+            </span>
+            <span className="text-[9.5px] font-mono text-cyan-300 bg-cyan-950/60 px-1.5 py-0.2 rounded border border-cyan-500/40 shrink-0">
+              ⏱ {elapsedDisplay}
+            </span>
+            <span className="text-[9px] font-mono text-slate-400 hidden xs:inline shrink-0">
+              P:{Math.round(session.currentPhysicalFatigue)}%
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                triggerHaptic("medium");
+                dispatch(maximizeSession());
+              }}
+              className="p-1 rounded-full bg-cyan-500/20 hover:bg-cyan-500/40 text-cyan-300 text-[9px] font-solo flex items-center gap-0.5 px-2 transition border border-cyan-500/30"
+              title="Resume Full Workout"
+            >
+              <Maximize2 className="w-2.5 h-2.5" />
+              <span className="text-[9px]">UI</span>
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                triggerHaptic("light");
+                setIsMicroPill(false);
+              }}
+              className="p-1 rounded-full text-slate-400 hover:text-white transition"
+              title="Expand Details"
+            >
+              <ChevronUp className="w-3.5 h-3.5 text-cyan-400" />
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div
         style={{ position: "fixed" }}
@@ -370,6 +430,17 @@ export function ActiveWorkoutModal({ userProfile }: ActiveWorkoutModalProps = {}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic("light");
+              setIsMicroPill(true);
+            }}
+            className="p-1.5 rounded-lg bg-slate-900 border border-slate-700/80 hover:border-cyan-400 text-slate-400 hover:text-cyan-300 transition"
+            title="Collapse to Micro-Pill (Free up bottom screen)"
+          >
+            <ChevronDown className="w-3.5 h-3.5" />
+          </button>
           <button
             type="button"
             onClick={() => {
