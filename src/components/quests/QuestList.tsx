@@ -74,6 +74,15 @@ const CATEGORY_TABS: { value: QuestCategory | "all"; label: string }[] = [
   { value: "finance", label: "Finance" },
 ];
 
+function formatDurationCompact(totalSecs: number): string {
+  const hrs = Math.floor(totalSecs / 3600);
+  const mins = Math.floor((totalSecs % 3600) / 60);
+  if (hrs > 0) {
+    return `${hrs}h${mins > 0 ? ` ${mins}m` : ""}`;
+  }
+  return `${Math.max(1, mins)}m`;
+}
+
 function formatSecondsToDisplay(totalSecs: number): string {
   const hrs = Math.floor(totalSecs / 3600);
   const mins = Math.floor((totalSecs % 3600) / 60);
@@ -1511,14 +1520,14 @@ export function QuestList({
                             COMPLETED TODAY ◆
                           </span>
                         ) : isOvertimeActive ? (
-                          <span className="text-[8.5px] font-mono font-bold uppercase px-1.5 py-0.2 rounded bg-amber-950/90 text-amber-300 border border-amber-400/60 shadow-[0_0_8px_rgba(245,158,11,0.25)] flex items-center gap-1 animate-pulse">
+                          <span className="text-[8.5px] font-mono font-bold uppercase px-1.5 py-0.2 rounded bg-amber-950/90 text-amber-300 border border-amber-400/60 shadow-[0_0_8px_rgba(245,158,11,0.25)] flex items-center gap-1 animate-pulse shrink-0">
                             <Flame className="w-2.5 h-2.5 text-amber-400" />
-                            OVERTIME: {formatSecondsToDisplay(partialSeconds)} / {quest.estimated_duration_minutes}m
+                            OVERTIME: {formatDurationCompact(partialSeconds)}
                           </span>
                         ) : isPartiallyDone ? (
-                          <span className="text-[8.5px] font-mono font-bold uppercase px-1.5 py-0.2 rounded bg-cyan-950/90 text-cyan-300 border border-cyan-400/60 shadow-[0_0_8px_rgba(0,229,255,0.25)] flex items-center gap-1 animate-pulse">
+                          <span className="text-[8.5px] font-mono font-bold uppercase px-1.5 py-0.2 rounded bg-cyan-950/90 text-cyan-300 border border-cyan-400/60 shadow-[0_0_8px_rgba(0,229,255,0.25)] flex items-center gap-1 animate-pulse shrink-0">
                             <Clock className="w-2.5 h-2.5 text-cyan-400" />
-                            IN PROGRESS: {formatSecondsToDisplay(partialSeconds)} / {quest.estimated_duration_minutes}m ({partialPercent}%)
+                            {formatDurationCompact(partialSeconds)} / {quest.estimated_duration_minutes}m ({partialPercent}%)
                           </span>
                         ) : isOffDayLocked ? (
                           <span className="text-[8.5px] font-mono font-bold uppercase px-1.5 py-0.2 rounded bg-amber-950/70 text-amber-300 border border-amber-500/40 flex items-center gap-1">
@@ -1536,10 +1545,12 @@ export function QuestList({
                             OFF-DAY UNLOCKED
                           </span>
                         ) : null}
-                        <span className="text-[9px] text-slate-400 font-mono flex items-center gap-0.5">
-                          <Clock className="w-2.5 h-2.5" />
-                          {quest.estimated_duration_minutes}m
-                        </span>
+                        {!isPartiallyDone && (
+                          <span className="text-[9px] text-slate-400 font-mono flex items-center gap-0.5">
+                            <Clock className="w-2.5 h-2.5" />
+                            {quest.estimated_duration_minutes}m
+                          </span>
+                        )}
                         <span className="text-[9px] font-mono font-bold text-cyan-400 bg-cyan-950/50 px-1.5 py-0.2 rounded border border-cyan-500/30">
                           +{quest.xp_reward} XP
                         </span>
@@ -1701,16 +1712,16 @@ export function QuestList({
                       )}
 
                       {isOvertimeActive && (
-                        <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-amber-950/90 text-amber-300 border border-amber-400/60 shadow-[0_0_10px_rgba(245,158,11,0.25)] flex items-center gap-1 animate-pulse">
+                        <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-amber-950/90 text-amber-300 border border-amber-400/60 shadow-[0_0_10px_rgba(245,158,11,0.25)] flex items-center gap-1 animate-pulse shrink-0">
                           <Flame className="w-3 h-3 text-amber-400" />
-                          OVERTIME: {formatSecondsToDisplay(partialSeconds)} / {quest.estimated_duration_minutes}m
+                          OVERTIME: {formatDurationCompact(partialSeconds)}
                         </span>
                       )}
 
                       {isPartiallyDone && !isOvertimeActive && (
-                        <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-cyan-950/90 text-cyan-300 border border-cyan-400/60 shadow-[0_0_10px_rgba(0,229,255,0.25)] flex items-center gap-1 animate-pulse">
+                        <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-cyan-950/90 text-cyan-300 border border-cyan-400/60 shadow-[0_0_10px_rgba(0,229,255,0.25)] flex items-center gap-1 animate-pulse shrink-0">
                           <Clock className="w-3 h-3 text-cyan-400" />
-                          IN PROGRESS: {formatSecondsToDisplay(partialSeconds)} / {quest.estimated_duration_minutes}m ({partialPercent}%)
+                          {formatDurationCompact(partialSeconds)} / {quest.estimated_duration_minutes}m ({partialPercent}%)
                         </span>
                       )}
 
@@ -1763,10 +1774,12 @@ export function QuestList({
                         </span>
                       )}
 
-                      <span className="text-[10px] text-slate-400 font-mono flex items-center gap-1">
-                        <Clock className="w-3 h-3" />
-                        {quest.estimated_duration_minutes}m
-                      </span>
+                      {!isPartiallyDone && (
+                        <span className="text-[10px] text-slate-400 font-mono flex items-center gap-1">
+                          <Clock className="w-3 h-3" />
+                          {quest.estimated_duration_minutes}m
+                        </span>
+                      )}
 
                       <span className="text-[10px] text-slate-500 uppercase font-mono">
                         {quest.recurrence === "none" ? "one-off" : quest.recurrence}
@@ -1855,7 +1868,7 @@ export function QuestList({
                           ) : (
                             <Play className="w-4 h-4 fill-current" />
                           )}
-                          {isPartiallyDone && <span className="font-mono text-xs font-bold pr-0.5">RESUME</span>}
+                          {isPartiallyDone && <span className="font-mono text-xs font-bold pr-0.5 hidden sm:inline">RESUME</span>}
                         </button>
 
                         <button
