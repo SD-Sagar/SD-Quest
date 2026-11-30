@@ -73,6 +73,7 @@ import {
   ChevronUp,
 } from "lucide-react";
 import { DayOfWeek, EquipmentInventory, Profile, HunterRank } from "@/types";
+import { ExerciseVideoModal } from "./ExerciseVideoModal";
 
 interface ActiveWorkoutModalProps {
   userProfile?: Profile | null;
@@ -92,6 +93,7 @@ export function ActiveWorkoutModal({ userProfile }: ActiveWorkoutModalProps = {}
   const [showInstructions, setShowInstructions] = useState(false);
   const [showSkipConfirmModal, setShowSkipConfirmModal] = useState(false);
   const [showAbandonConfirmModal, setShowAbandonConfirmModal] = useState(false);
+  const [isVideoModalOpen, setIsVideoModalOpen] = useState(false);
   const [completedDebriefData, setCompletedDebriefData] = useState<{
     caloriesBurned: number;
     grossCalories?: number;
@@ -261,9 +263,17 @@ export function ActiveWorkoutModal({ userProfile }: ActiveWorkoutModalProps = {}
   const setupSecondsRef = useRef(session.setupTimerSeconds);
   setupSecondsRef.current = session.setupTimerSeconds;
 
-  // Rest countdown ticker & sound alert (boosted by 2x if cellular hydration surge active)
+  const handleCloseVideoModal = () => {
+    setIsVideoModalOpen(false);
+    // If setup timer has less than 15s remaining, grant safety grace buffer so lifter isn't rushed
+    if (session.status === "setup" && session.setupTimerSeconds < 15) {
+      dispatch(adjustSetupTimer(15 - session.setupTimerSeconds));
+    }
+  };
+
+  // Rest countdown ticker & sound alert (boosted by 2x if cellular hydration surge active; pauses during video)
   useEffect(() => {
-    if (!session.restTimerActive) return;
+    if (!session.restTimerActive || isVideoModalOpen) return;
     const interval = setInterval(() => {
       if (restSecondsRef.current === 1) {
         playTimerCompleteSound();
@@ -272,11 +282,11 @@ export function ActiveWorkoutModal({ userProfile }: ActiveWorkoutModalProps = {}
       dispatch(tickTimer({ isHydrationSurge: surgeActiveRef.current }));
     }, 1000);
     return () => clearInterval(interval);
-  }, [session.restTimerActive, dispatch]);
+  }, [session.restTimerActive, isVideoModalOpen, dispatch]);
 
-  // Setup countdown ticker & continuous biological cooldown while awaiting workout start
+  // Setup countdown ticker & continuous biological cooldown while awaiting workout start (pauses during video)
   useEffect(() => {
-    if (session.status !== "setup") return;
+    if (session.status !== "setup" || isVideoModalOpen) return;
     const interval = setInterval(() => {
       if (setupSecondsRef.current === 1) {
         playTimerCompleteSound();
@@ -285,7 +295,7 @@ export function ActiveWorkoutModal({ userProfile }: ActiveWorkoutModalProps = {}
       dispatch(tickSetupTimer({ isHydrationSurge: surgeActiveRef.current }));
     }, 1000);
     return () => clearInterval(interval);
-  }, [session.status, dispatch]);
+  }, [session.status, isVideoModalOpen, dispatch]);
 
   // Active lifting set live fatigue increment ticker (matches capacity, weight, reps & level)
   useEffect(() => {
@@ -813,13 +823,24 @@ export function ActiveWorkoutModal({ userProfile }: ActiveWorkoutModalProps = {}
                 Setup Timer
               </span>
             </div>
-            <div className="flex items-center gap-2 mt-3">
+            <div className="flex items-center gap-2 mt-3 flex-wrap justify-center">
               <button
                 type="button"
                 onClick={() => dispatch(adjustSetupTimer(30))}
-                className="px-3 py-1 rounded-lg bg-slate-900 border border-slate-700 text-[11px] font-mono text-slate-300 hover:border-slate-500"
+                className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-[11px] font-mono text-slate-300 hover:border-slate-500 transition active:scale-95"
               >
                 +30s More
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic("medium");
+                  setIsVideoModalOpen(true);
+                }}
+                className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-cyan-950 via-blue-950 to-slate-900 border border-cyan-400 text-cyan-300 text-[11px] font-mono font-bold hover:border-cyan-300 hover:shadow-[0_0_12px_rgba(0,229,255,0.35)] transition flex items-center gap-1.5 active:scale-95 shadow-sm"
+              >
+                <Play className="w-3.5 h-3.5 text-cyan-400 fill-cyan-400 shrink-0" />
+                <span>SEE VISUALLY / VIDEO DEMO</span>
               </button>
             </div>
           </div>
@@ -988,6 +1009,20 @@ export function ActiveWorkoutModal({ userProfile }: ActiveWorkoutModalProps = {}
             </div>
           </div>
         )}
+
+        {/* Visual Movement Form Video Modal */}
+        <ExerciseVideoModal
+          isOpen={isVideoModalOpen}
+          onClose={handleCloseVideoModal}
+          exerciseName={currentExercise.definition.name}
+          exerciseId={currentExercise.definition.id}
+          targetMuscle={currentExercise.definition.target_muscle}
+          benchAngle={currentExercise.definition.bench_angle}
+          instructions={currentExercise.definition.instructions}
+          formCues={currentExercise.definition.form_cues}
+          isSetupMode={session.status === "setup"}
+          setupSecondsRemaining={session.setupTimerSeconds}
+        />
       </div>
     );
   }
@@ -1075,7 +1110,32 @@ export function ActiveWorkoutModal({ userProfile }: ActiveWorkoutModalProps = {}
               RESUME SET
             </button>
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic("medium");
+              setIsVideoModalOpen(true);
+            }}
+            className="w-full mt-2 py-2 rounded-xl bg-gradient-to-r from-cyan-950/90 via-blue-950/90 to-slate-900 border border-cyan-500/40 text-cyan-300 text-xs font-mono font-bold hover:border-cyan-400 hover:shadow-[0_0_12px_rgba(0,229,255,0.25)] transition flex items-center justify-center gap-1.5 active:scale-95"
+          >
+            <Play className="w-3.5 h-3.5 text-cyan-400 fill-cyan-400 shrink-0" />
+            <span>SEE VISUALLY / VIDEO DEMO</span>
+          </button>
         </div>
+        {/* Visual Movement Form Video Modal */}
+        {currentExercise && (
+          <ExerciseVideoModal
+            isOpen={isVideoModalOpen}
+            onClose={handleCloseVideoModal}
+            exerciseName={currentExercise.definition.name}
+            exerciseId={currentExercise.definition.id}
+            targetMuscle={currentExercise.definition.target_muscle}
+            benchAngle={currentExercise.definition.bench_angle}
+            instructions={currentExercise.definition.instructions}
+            formCues={currentExercise.definition.form_cues}
+            isSetupMode={false}
+          />
+        )}
       </div>
     );
   }
@@ -1270,9 +1330,23 @@ export function ActiveWorkoutModal({ userProfile }: ActiveWorkoutModalProps = {}
                 : "PHASE 1: CORE SPLIT"}{" "}
               • {session.dayName}
             </span>
-            <h2 className="text-lg font-black text-white tracking-tight truncate">
-              {currentExercise?.definition.name}
-            </h2>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-lg font-black text-white tracking-tight truncate">
+                {currentExercise?.definition.name}
+              </h2>
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic("medium");
+                  setIsVideoModalOpen(true);
+                }}
+                className="px-2 py-0.5 rounded-lg bg-cyan-950/80 border border-cyan-500/40 text-cyan-300 hover:bg-cyan-500 hover:text-black transition text-[10px] font-mono font-bold flex items-center gap-1 shadow-sm"
+                title="See visual execution guide"
+              >
+                <span>🎬</span>
+                <span>VIDEO DEMO</span>
+              </button>
+            </div>
           </div>
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-end">
             <ActiveFatigueDock
@@ -1581,6 +1655,20 @@ export function ActiveWorkoutModal({ userProfile }: ActiveWorkoutModalProps = {}
               </div>
             </div>
           </div>
+        )}
+
+        {/* Visual Video Demo Modal */}
+        {isVideoModalOpen && currentExercise && (
+          <ExerciseVideoModal
+            isOpen={isVideoModalOpen}
+            onClose={handleCloseVideoModal}
+            exerciseName={currentExercise.definition.name}
+            exerciseId={currentExercise.definition.id}
+            targetMuscle={currentExercise.definition.target_muscle}
+            benchAngle={currentExercise.definition.bench_angle}
+            instructions={currentExercise.definition.instructions}
+            formCues={currentExercise.definition.form_cues}
+          />
         )}
       </div>
     </div>

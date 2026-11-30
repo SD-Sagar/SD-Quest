@@ -5,6 +5,7 @@ import { MasterExercise } from "@/lib/data/exerciseCatalog";
 import { EquipmentInventory, HunterRank } from "@/types";
 import { calculateDumbbellPlates, resolveExerciseEquipmentProfile } from "@/lib/calculations/gym";
 import { triggerHaptic } from "@/lib/utils";
+import { ExerciseVideoModal } from "./ExerciseVideoModal";
 import {
   X,
   Lock,
@@ -51,6 +52,7 @@ export function ExerciseCodexModal({
 }: ExerciseCodexModalProps) {
   const [activeStepIndex, setActiveStepIndex] = useState(0);
   const [calcWeight, setCalcWeight] = useState(initialWeight && initialWeight > 0 ? initialWeight : 15.0);
+  const [isVideoModalOpen, setIsVideoModalOpen] = useState(false);
 
   useEffect(() => {
     if (initialWeight !== undefined && initialWeight > 0) {
@@ -138,14 +140,28 @@ export function ExerciseCodexModal({
 
         {/* Interactive 3-Step Demo Guide (Fitness Coach style) */}
         <div className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-xs font-mono font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
               <Sparkles className="w-4 h-4 text-cyan-400" />
               INTERACTIVE FORM & EXECUTION GUIDE
             </span>
-            <span className="text-xs font-mono text-cyan-400">
-              Step {activeStepIndex + 1} of {exercise.demo_steps.length}
-            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic("medium");
+                  setIsVideoModalOpen(true);
+                }}
+                className="px-2.5 py-1 rounded-xl bg-gradient-to-r from-cyan-950/90 to-blue-950/90 border border-cyan-400/60 text-cyan-300 hover:bg-cyan-500 hover:text-black transition text-[11px] font-mono font-bold flex items-center gap-1.5 shadow-[0_0_10px_rgba(6,182,212,0.25)] active:scale-95"
+                title="Watch visual form video demo"
+              >
+                <span>🎬</span>
+                <span>SEE VISUALLY</span>
+              </button>
+              <span className="text-xs font-mono text-cyan-400">
+                Step {activeStepIndex + 1} of {exercise.demo_steps.length}
+              </span>
+            </div>
           </div>
 
           {/* Step Display Card */}
@@ -343,6 +359,20 @@ export function ExerciseCodexModal({
             </button>
           )}
         </div>
+
+        {/* Visual Movement Form Video Modal */}
+        {isVideoModalOpen && (
+          <ExerciseVideoModal
+            isOpen={isVideoModalOpen}
+            onClose={() => setIsVideoModalOpen(false)}
+            exerciseName={exercise.name}
+            exerciseId={exercise.id}
+            targetMuscle={exercise.target_muscle}
+            benchAngle={exercise.bench_angle}
+            instructions={exercise.instructions}
+            formCues={exercise.form_cues}
+          />
+        )}
       </div>
     </div>
   );
