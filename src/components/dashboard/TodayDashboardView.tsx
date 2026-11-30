@@ -243,7 +243,7 @@ export function TodayDashboardView({
     if (userMainDomain === "finance") {
       return quests.some((q) => q.category === "finance" && isQuestDoneToday(q));
     }
-    return isTodayWorkoutCompleted || isSunday;
+    return isTodayWorkoutCompleted || isSunday || quests.some((q) => (q.recurrence === "daily" || q.priority === "urgent" || q.priority === "high") && isQuestDoneToday(q));
   }, [userMainDomain, quests, isTodayWorkoutCompleted, isSunday, todayDateStr]);
 
   return (

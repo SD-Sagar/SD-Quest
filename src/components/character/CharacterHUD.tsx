@@ -22,6 +22,7 @@ import {
   Droplets,
   Moon,
   Coins,
+  Sparkles,
   X,
 } from "lucide-react";
 
@@ -367,7 +368,7 @@ export function CharacterHUD({
                   className="px-2.5 py-0.5 rounded-lg bg-white hover:bg-slate-100 text-blue-600 border border-blue-400/50 text-[11px] font-mono font-black uppercase tracking-wider animate-pulse flex items-center gap-1.5 shadow-[0_0_15px_rgba(255,255,255,0.7)] transition"
                   title="Stat Allocation Points Available!"
                 >
-                  <Coins className="w-3.5 h-3.5 fill-blue-600 text-blue-600" />
+                  <Sparkles className="w-3.5 h-3.5 fill-blue-600 text-blue-600" />
                   <span>{unallocatedPoints} STAT PTS</span>
                 </button>
               )}

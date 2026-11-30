@@ -9,9 +9,46 @@ import {
 } from "@/lib/calculations/fatigue";
 
 export class QuestRepository {
+  /**
+   * Resolves the hunter's local calendar date (YYYY-MM-DD) using cookies (user_date / user_tz)
+   * so that resets, day boundaries, and completions align strictly with local 11:59 PM / midnight.
+   */
+  static async resolveLocalTodayStr(): Promise<string> {
+    try {
+      const { cookies } = await import("next/headers");
+      const cookieStore = await cookies();
+      const userDate = cookieStore.get("user_date")?.value;
+      if (userDate && /^\d{4}-\d{2}-\d{2}$/.test(userDate)) {
+        return userDate;
+      }
+      const userTz = cookieStore.get("user_tz")?.value;
+      if (userTz) {
+        return new Intl.DateTimeFormat("en-CA", {
+          timeZone: userTz,
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(new Date());
+      }
+    } catch {
+      // In non-request or background context, fallback to system/UTC date
+    }
+    return new Date().toISOString().split("T")[0];
+  }
+
   static async getQuests(userId: string): Promise<Quest[]> {
     const supabase = await createClient();
-    const todayStr = new Date().toISOString().split("T")[0];
+    const todayStr = await this.resolveLocalTodayStr();
+
+    // 1. Fetch active session state to protect mid-session transitions across 11:59 PM
+    const { data: profileData } = await supabase
+      .from("profiles")
+      .select("active_session_state")
+      .eq("id", userId)
+      .maybeSingle();
+    const activeSessionState = (profileData?.active_session_state as any) || null;
+    const activeSessionId = activeSessionState?.session_id || null;
+
     const { data, error } = await supabase
       .from("quests")
       .select("*")
@@ -30,15 +67,33 @@ export class QuestRepository {
         questObj.category = "meditation";
       }
 
-      // Check recurring quest rollover across day boundaries
-      const isRecurring = questObj.recurrence && questObj.recurrence !== "none";
-      if (isRecurring) {
-        const lastDoneDate =
-          questObj.last_completed_date ||
-          (questObj.completed_at ? questObj.completed_at.split("T")[0] : null);
+      const lastDoneDate =
+        questObj.last_completed_date ||
+        (questObj.completed_at ? questObj.completed_at.split("T")[0] : null);
 
-        if (lastDoneDate !== todayStr && (questObj.status === "completed" || questObj.status === "in_progress")) {
-          // Stale completion or in_progress from an earlier day: reset to pending for today
+      // Check if this quest is in an active session across the 11:59 PM boundary
+      const isCurrentlyActiveInSession =
+        questObj.status === "in_progress" ||
+        activeSessionId === questObj.id;
+
+      if (isCurrentlyActiveInSession) {
+        // SMART TRANSITION PROTECTION:
+        // Do NOT reset, do NOT wipe duration, do NOT cancel active session across midnight!
+        // Preserve in_progress status and accumulated timer so the hunter can conclude smoothly.
+        return questObj;
+      }
+
+      // Check if quest should participate in daily reset:
+      // Includes: recurring quests, manual quests, or forged campaign directives from previous days
+      const isEligibleForDailyReset =
+        (questObj.recurrence && questObj.recurrence !== "none") ||
+        questObj.recurrence === "daily" ||
+        questObj.is_manual ||
+        (questObj.start_date && questObj.start_date < todayStr);
+
+      if (isEligibleForDailyReset) {
+        if (lastDoneDate && lastDoneDate < todayStr && questObj.status === "completed") {
+          // Completed on an earlier day: reset to pending for today
           questObj.status = "pending";
           questObj.actual_duration_minutes = 0;
           if (questObj.penalty_config) {
@@ -46,6 +101,16 @@ export class QuestRepository {
             delete questObj.penalty_config.last_paused_at;
           }
           resetQuestIds.push(questObj.id);
+        } else if (questObj.status === "pending" && questObj.actual_duration_minutes && questObj.actual_duration_minutes > 0) {
+          // Stale partial time on a pending quest from yesterday: clean slate for today
+          if (lastDoneDate && lastDoneDate < todayStr) {
+            questObj.actual_duration_minutes = 0;
+            if (questObj.penalty_config) {
+              delete questObj.penalty_config.accumulated_seconds;
+              delete questObj.penalty_config.last_paused_at;
+            }
+            resetQuestIds.push(questObj.id);
+          }
         }
       }
 
@@ -79,7 +144,7 @@ export class QuestRepository {
         description: quest.description || null,
         classification: quest.classification || "temporary",
         category: dbCategory,
-        start_date: quest.start_date || new Date().toISOString().split("T")[0],
+        start_date: quest.start_date || (await this.resolveLocalTodayStr()),
         deadline: quest.deadline || null,
         recurrence: quest.recurrence || "none",
         recurrence_days: quest.recurrence_days || [],
@@ -108,7 +173,7 @@ export class QuestRepository {
     userId: string,
     questId: string,
     actualDurationSeconds?: number,
-    options?: { isRepeatSession?: boolean; isOffDaySession?: boolean }
+    options?: { isRepeatSession?: boolean; isOffDaySession?: boolean; windowOvertimeSeconds?: number }
   ): Promise<{ quest: Quest; rpgRewards: any }> {
     const supabase = await createClient();
 
@@ -124,7 +189,7 @@ export class QuestRepository {
       throw new Error("Quest not found or does not belong to user");
     }
 
-    const todayStr = new Date().toISOString().split("T")[0];
+    const todayStr = await this.resolveLocalTodayStr();
     const isRecurring = quest.recurrence && quest.recurrence !== "none";
     const lastDoneDate =
       quest.last_completed_date ||
@@ -185,9 +250,45 @@ export class QuestRepository {
         Date.now() - new Date(sessionState.grace_coin_consumed_at).getTime() < 3 * 3600 * 1000)
     );
 
+    // Evaluate Scheduled Time Window Overtime (Dual-Trigger Overtime)
+    let explicitWindowOvertimeMins = 0;
+    if (options?.windowOvertimeSeconds && options.windowOvertimeSeconds > 0) {
+      explicitWindowOvertimeMins = options.windowOvertimeSeconds / 60;
+    } else {
+      // Server-side check if completed after scheduled end time
+      const pc = (quest.penalty_config as any) || {};
+      const endTime =
+        pc.scheduled_end_time ||
+        quest.description?.match(/\[Time Window:\s*\d{1,2}:\d{2}\s*[–-]\s*(\d{1,2}:\d{2})\]/)?.[1];
+      const startTime =
+        pc.scheduled_start_time ||
+        quest.description?.match(/\[Time Window:\s*(\d{1,2}:\d{2})\s*[–-]\s*\d{1,2}:\d{2}\]/)?.[1];
+      if (endTime && startTime) {
+        const [sh, sm] = startTime.split(":").map(Number);
+        const [eh, em] = endTime.split(":").map(Number);
+        const now = new Date();
+        const currentSecs =
+          (now.getHours() * 60 + now.getMinutes()) * 60 + now.getSeconds();
+        const startSecs = (sh * 60 + sm) * 60;
+        const endSecs = (eh * 60 + em) * 60;
+        if (endSecs >= startSecs && currentSecs > endSecs) {
+          explicitWindowOvertimeMins = (currentSecs - endSecs) / 60;
+        } else if (endSecs < startSecs && currentSecs > endSecs && currentSecs < startSecs) {
+          explicitWindowOvertimeMins = (currentSecs - endSecs) / 60;
+        }
+      }
+    }
+
+    const timerOvertimeMinutes = Math.max(0, sessionDurationMinutes - targetRemainingForSession);
+    const effectiveOvertimeMinutes = Math.max(timerOvertimeMinutes, explicitWindowOvertimeMins);
+    const effectiveSessionDurationMinutes =
+      effectiveOvertimeMinutes > timerOvertimeMinutes
+        ? targetRemainingForSession + effectiveOvertimeMinutes
+        : sessionDurationMinutes;
+
     // 3. Compute fatigue delta & overtime surge for this final session
     const fatigueDelta = calculateSessionFatigueDelta({
-      durationMinutes: sessionDurationMinutes,
+      durationMinutes: effectiveSessionDurationMinutes,
       targetMinutes: targetRemainingForSession,
       isFun: quest.is_fun || false,
       linkedAttributes: Object.keys(quest.attribute_rewards || {}) as AttributeType[],
@@ -311,6 +412,13 @@ export class QuestRepository {
       notes: `Completed quest: ${quest.title}.${repeatTag} ${fatigueDelta.summaryMessage} (Fatigue: MNT ${newMental}% • PHY ${newPhysical}%)`,
     });
 
+    // 8. Auto-evaluate and secure today's streak if qualified (e.g. 1 main + 1 side quest completed)
+    try {
+      await PlayerRepository.autoSecureStreakIfQualified(userId, todayStr);
+    } catch (streakErr) {
+      console.warn("Auto-streak evaluation non-fatal error:", streakErr);
+    }
+
     return { quest: updatedQuest as Quest, rpgRewards };
   }
 
@@ -337,7 +445,7 @@ export class QuestRepository {
       throw new Error("Quest is already completed for today");
     }
 
-    const todayStr = new Date().toISOString().split("T")[0];
+    const todayStr = await this.resolveLocalTodayStr();
     const lastDoneDate =
       quest.last_completed_date ||
       (quest.completed_at ? quest.completed_at.split("T")[0] : null);

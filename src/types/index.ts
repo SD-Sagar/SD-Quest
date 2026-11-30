@@ -309,6 +309,10 @@ export interface Quest {
     discipline?: number;
     accumulated_seconds?: number;
     last_paused_at?: string;
+    scheduled_start_time?: string;
+    scheduled_end_time?: string;
+    has_time_window?: boolean;
+    [key: string]: any;
   };
   status: QuestStatus;
   is_manual: boolean;

@@ -26,7 +26,7 @@ export async function createQuestAction(questData: Partial<Quest> & { title: str
 export async function completeQuestAction(
   questId: string,
   actualDurationSeconds?: number,
-  options?: { isRepeatSession?: boolean; isOffDaySession?: boolean }
+  options?: { isRepeatSession?: boolean; isOffDaySession?: boolean; windowOvertimeSeconds?: number }
 ) {
   const supabase = await createClient();
   const {

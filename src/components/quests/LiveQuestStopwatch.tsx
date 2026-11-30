@@ -239,6 +239,67 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
     return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
   };
 
+  // 0. Parse Scheduled Time Window from penalty_config or description
+  const scheduledWindow = useMemo(() => {
+    const pc = quest.penalty_config as any;
+    if (pc?.scheduled_start_time && pc?.scheduled_end_time) {
+      return { startTime: pc.scheduled_start_time as string, endTime: pc.scheduled_end_time as string };
+    }
+    if (quest.description) {
+      const match = quest.description.match(/\[Time Window:\s*(\d{1,2}:\d{2})\s*[–-]\s*(\d{1,2}:\d{2})\]/);
+      if (match) {
+        return { startTime: match[1], endTime: match[2] };
+      }
+    }
+    return null;
+  }, [quest.penalty_config, quest.description]);
+
+  const [currentWallClock, setCurrentWallClock] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setCurrentWallClock(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const windowOvertimeData = useMemo(() => {
+    if (!scheduledWindow) {
+      return { isWindowOvertime: false, windowOvertimeSeconds: 0, windowEndTimeLabel: "" };
+    }
+
+    const [sh, sm] = scheduledWindow.startTime.split(":").map(Number);
+    const [eh, em] = scheduledWindow.endTime.split(":").map(Number);
+    if (isNaN(sh) || isNaN(sm) || isNaN(eh) || isNaN(em)) {
+      return { isWindowOvertime: false, windowOvertimeSeconds: 0, windowEndTimeLabel: "" };
+    }
+
+    const currentSecs =
+      (currentWallClock.getHours() * 60 + currentWallClock.getMinutes()) * 60 + currentWallClock.getSeconds();
+    const startSecs = (sh * 60 + sm) * 60;
+    const endSecs = (eh * 60 + em) * 60;
+
+    let isOver = false;
+    let overSecs = 0;
+
+    if (endSecs >= startSecs) {
+      // Standard daytime shift (e.g. 10:45 to 19:30)
+      if (currentSecs >= endSecs) {
+        isOver = true;
+        overSecs = currentSecs - endSecs;
+      }
+    } else {
+      // Cross-midnight shift (e.g. 22:00 to 06:00)
+      if (currentSecs >= endSecs && currentSecs < startSecs) {
+        isOver = true;
+        overSecs = currentSecs - endSecs;
+      }
+    }
+
+    return {
+      isWindowOvertime: isOver,
+      windowOvertimeSeconds: overSecs,
+      windowEndTimeLabel: scheduledWindow.endTime,
+    };
+  }, [scheduledWindow, currentWallClock]);
+
   const todayStr = new Date().toISOString().split("T")[0];
   const isPartiallyDoneToday =
     (quest.status === "in_progress" || quest.last_completed_date === todayStr) &&
@@ -251,11 +312,17 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
   const totalCumulativeSeconds = previousDoneSeconds + seconds;
   const totalCumulativeMinutes = Math.floor(totalCumulativeSeconds / 60);
   const targetDurationSeconds = estimatedMinutes * 60;
-  const isOvertime = isSleepQuest
+  
+  const isTimerOvertime = isSleepQuest
     ? seconds > targetDurationSeconds
     : totalCumulativeSeconds >= targetDurationSeconds;
 
-  const overtimeSeconds = Math.max(0, totalCumulativeSeconds - targetDurationSeconds);
+  const isOvertime = isSleepQuest
+    ? isTimerOvertime
+    : (isTimerOvertime || windowOvertimeData.isWindowOvertime);
+
+  const timerOvertimeSeconds = Math.max(0, totalCumulativeSeconds - targetDurationSeconds);
+  const overtimeSeconds = Math.max(timerOvertimeSeconds, windowOvertimeData.windowOvertimeSeconds);
   const diffMinutes = Math.floor(overtimeSeconds / 60);
   const hoursSlept = Number((seconds / 3600).toFixed(2));
 
@@ -362,6 +429,7 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
       await completeQuestAction(quest.id, Math.max(1, seconds), {
         isRepeatSession: reduxQuestState.isRepeatSession,
         isOffDaySession: reduxQuestState.isOffDaySession,
+        windowOvertimeSeconds: windowOvertimeData.windowOvertimeSeconds,
       });
       confetti({
         particleCount: 100,
@@ -682,6 +750,11 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
                 <span>OVERTIME SURGE ACTIVE (+0.75x Stat Yield)</span>
               </div>
               <p className="text-[11px] text-slate-300">
+                {windowOvertimeData.isWindowOvertime && !isTimerOvertime && (
+                  <span className="text-amber-300 font-semibold block mb-0.5">
+                    Scheduled window ({windowOvertimeData.windowEndTimeLabel}) exceeded • Shift overtime (+{diffMinutes}m) active!
+                  </span>
+                )}
                 Pushing beyond target limits rewards accelerated attribute growth.
                 {quest.is_fun
                   ? " (Growth fun: fatigue growth dampened by ~70%)."
@@ -717,7 +790,11 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
                 type="button"
                 disabled={true}
                 className="flex-1 py-2.5 px-2.5 rounded-xl border border-slate-800 bg-slate-950/80 text-slate-500 text-[11px] font-mono font-bold flex items-center justify-center gap-1.5 opacity-50 cursor-not-allowed select-none"
-                title={`Target quota reached (${estimatedMinutes}m). Overtime protocol is active — directive must be completed.`}
+                title={
+                  windowOvertimeData.isWindowOvertime && !isTimerOvertime
+                    ? `Scheduled shift window end time (${windowOvertimeData.windowEndTimeLabel}) exceeded. Overtime protocol is active — directive must be completed.`
+                    : `Target quota reached (${estimatedMinutes}m). Overtime protocol is active — directive must be completed.`
+                }
               >
                 <Lock className="w-3.5 h-3.5 text-slate-500" />
                 <span>PAUSE LOCKED (OVERTIME)</span>

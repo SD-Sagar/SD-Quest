@@ -189,7 +189,7 @@ export const EXERCISE_VIDEO_MAP: Record<string, string> = {
   "ex-cable-overhead-tricep-extension": "9Ark9S11uXw",
 
   // Core & Belly Protocol
-  "ex-bicycle-crunches": "1we3bh9uhqY",
+  "ex-bicycle-crunches": "iAb1qlJvD9c",
   "ex-core-crunches": "eeJ_CYqSoT4",
   "ex-lying-leg-raises": "JB2oyawG9KI",
   "ex-mountain-climbers": "nmwgirgXLYM",
@@ -229,7 +229,7 @@ export function getExerciseVideoId(exerciseId?: string | null, exerciseName?: st
   const lower = exerciseName.toLowerCase();
 
   // Keyword-based fallback matching using verified video IDs
-  if (lower.includes("bicycle") && lower.includes("crunch")) return "1we3bh9uhqY";
+  if (lower.includes("bicycle") && lower.includes("crunch")) return "iAb1qlJvD9c";
   if (lower.includes("goblet") && lower.includes("squat")) return "lRYBbchqxtI";
   if (lower.includes("front squat")) return "MJao9o7ROs0";
   if (lower.includes("sumo squat")) return "bRCjBCtBGIo";

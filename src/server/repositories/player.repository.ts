@@ -817,14 +817,16 @@ export class PlayerRepository {
     const profile = await this.getProfile(userId);
     if (!profile) throw new Error("Hunter profile not found");
 
-    const currentCoins = profile.unallocated_stat_points || 0;
+    const sessionState = ((profile.active_session_state as any) || {});
+    const currentCoins = profile.grace_coins ?? sessionState.grace_coins ?? 0;
     if (currentCoins < 1) {
       throw new Error("Insufficient Grace Coins. Complete hunter milestones to earn Grace Coins.");
     }
 
-    const sessionState = ((profile.active_session_state as any) || {});
+    const remainingCoins = currentCoins - 1;
+    sessionState.grace_coins = remainingCoins;
     const updatePayload: Record<string, any> = {
-      unallocated_stat_points: currentCoins - 1,
+      grace_coins: remainingCoins,
       updated_at: new Date().toISOString(),
     };
 
@@ -911,6 +913,7 @@ export class PlayerRepository {
     const { error } = await supabase.from("profiles").update(updatePayload).eq("id", userId);
     if (error) {
       console.warn("Retrying useGraceCoin without dedicated columns:", error.message);
+      delete updatePayload.grace_coins;
       delete updatePayload.last_sleep_started_at;
       delete updatePayload.rolling_sleep_minutes;
       await supabase.from("profiles").update(updatePayload).eq("id", userId);
@@ -918,9 +921,79 @@ export class PlayerRepository {
 
     return {
       success: true,
-      remainingCoins: currentCoins - 1,
+      remainingCoins,
       message,
     };
+  }
+
+  /**
+   * Automatically secures and advances the hunter's streak for today if they completed
+   * their daily directive qualification (e.g. 1 main quest + 1 side quest, or 2+ directives).
+   * Does NOT consume or claim the daily mystery crate, leaving the S-Rank crate available.
+   */
+  static async autoSecureStreakIfQualified(
+    userId: string,
+    todayDateStr?: string
+  ): Promise<{ streakSecured: boolean; currentStreak: number }> {
+    const supabase = await createClient();
+    const today = todayDateStr || new Date().toISOString().split("T")[0];
+
+    const profile = await this.getProfile(userId);
+    if (!profile) return { streakSecured: false, currentStreak: 0 };
+
+    // If streak is already marked for today, no need to duplicate write
+    if (profile.last_streak_date === today) {
+      return { streakSecured: true, currentStreak: profile.current_streak || 1 };
+    }
+
+    // Fetch user's completed quests for today
+    const { data: userQuests } = await supabase
+      .from("quests")
+      .select("id, title, classification, category, priority, status, completed_at, last_completed_date")
+      .eq("user_id", userId);
+
+    const completedToday = (userQuests || []).filter((q: any) => {
+      if (q.status !== "completed") return false;
+      const doneDate = q.last_completed_date || (q.completed_at ? q.completed_at.split("T")[0] : null);
+      return doneDate === today;
+    });
+
+    const mainDomain = profile.active_main_quest || (profile.enable_gym ? "fitness" : "career");
+    const hasMainQuestCompleted = completedToday.some((q: any) =>
+      q.category === mainDomain ||
+      q.recurrence === "daily" ||
+      q.priority === "urgent" ||
+      q.priority === "high" ||
+      q.title.toLowerCase().includes("main")
+    );
+
+    // Rule: Qualified if 1 main quest completed AND at least 1 other quest (side quest) completed (total >= 2)
+    // OR if user completed any 2+ directives today
+    const isQualified = (hasMainQuestCompleted && completedToday.length >= 2) || completedToday.length >= 2;
+
+    if (!isQualified) {
+      return { streakSecured: false, currentStreak: profile.current_streak || 0 };
+    }
+
+    const harvest = calculateDailyCrateHarvest(profile, today);
+    const updatePayload: Record<string, any> = {
+      last_streak_date: today,
+      current_streak: harvest.newStreak,
+      longest_streak: harvest.newLongestStreak,
+      updated_at: new Date().toISOString(),
+    };
+
+    const { error } = await supabase
+      .from("profiles")
+      .update(updatePayload)
+      .eq("id", userId);
+
+    if (error) {
+      console.warn("Failed to auto-secure streak:", error.message);
+      return { streakSecured: false, currentStreak: profile.current_streak || 0 };
+    }
+
+    return { streakSecured: true, currentStreak: harvest.newStreak };
   }
 
   static async claimDailyMysteryBox(userId: string): Promise<{

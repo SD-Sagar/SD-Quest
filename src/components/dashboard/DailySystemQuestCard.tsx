@@ -80,7 +80,7 @@ export function DailySystemQuestCard({
   const isFitnessDomain = mainQuestDomain === "fitness";
 
   const task1Done = isFitnessDomain
-    ? (workoutCompleted || isRestDay)
+    ? (workoutCompleted || isRestDay || Boolean(isMainGoalCompleted))
     : (isMainGoalCompleted !== undefined ? isMainGoalCompleted : completedQuestsCount >= 1);
   const task2Done = currentHydrationMl >= targetHydrationMl;
   const task3Done = currentSteps >= targetSteps;
@@ -89,7 +89,9 @@ export function DailySystemQuestCard({
     : (completedQuestsCount >= 2 || (completedQuestsCount >= 1 && totalQuestsCount <= 1));
 
   let task1Title = "1. Physical Conditioning";
-  let task1Subtitle = isRestDay ? "Recovery Protocol" : "Today's Split or 100 Pushups";
+  let task1Subtitle = isRestDay
+    ? "Recovery Protocol"
+    : (isMainGoalCompleted && !workoutCompleted ? "Main Directive Conquered" : "Today's Split, 100 Pushups or Main Quest");
 
   if (mainQuestDomain === "career") {
     task1Title = "1. Career & Professional Focus";
@@ -358,6 +360,14 @@ export function DailySystemQuestCard({
             <Gift className="w-4 h-4 text-cyan-300" />
             <span>[ SYSTEM REWARD: UNLOCK BLESSED RANDOM BOX ]</span>
           </button>
+        </div>
+      )}
+
+      {/* Intermediate Streak Safeguarded Notice */}
+      {!allCompleted && (streakStatus === "completed_today" || isStreakQualified) && !crateClaimed && (
+        <div className="p-2.5 rounded-xl bg-cyan-950/30 border border-cyan-500/30 text-center relative z-10 flex items-center justify-center gap-1.5 text-[11px] font-mono font-bold text-cyan-300 uppercase tracking-wide">
+          <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+          <span>DAY STREAK SECURED ({currentStreakDisplay}D) • COMPLETE ALL 4 FOR S-RANK CRATE</span>
         </div>
       )}
 

@@ -1415,6 +1415,26 @@ export function QuestList({
             const targetDurationSeconds = (quest.estimated_duration_minutes || 60) * 60;
             const partialPercent = Math.min(100, Math.round((partialSeconds / targetDurationSeconds) * 100));
 
+            const pc = (quest.penalty_config as any) || {};
+            const scheduledEndTime =
+              pc.scheduled_end_time ||
+              quest.description?.match(/\[Time Window:\s*\d{1,2}:\d{2}\s*[–-]\s*(\d{1,2}:\d{2})\]/)?.[1];
+            const scheduledStartTime =
+              pc.scheduled_start_time ||
+              quest.description?.match(/\[Time Window:\s*(\d{1,2}:\d{2})\s*[–-]\s*\d{1,2}:\d{2}\]/)?.[1];
+            let isWindowPastEnd = false;
+            if (scheduledEndTime && scheduledStartTime) {
+              const [sh, sm] = scheduledStartTime.split(":").map(Number);
+              const [eh, em] = scheduledEndTime.split(":").map(Number);
+              const now = new Date();
+              const curSecs = (now.getHours() * 60 + now.getMinutes()) * 60 + now.getSeconds();
+              const startSecs = (sh * 60 + sm) * 60;
+              const endSecs = (eh * 60 + em) * 60;
+              if (endSecs >= startSecs && curSecs > endSecs) isWindowPastEnd = true;
+              else if (endSecs < startSecs && curSecs > endSecs && curSecs < startSecs) isWindowPastEnd = true;
+            }
+            const isOvertimeActive = isPartiallyDone && (partialSeconds >= targetDurationSeconds || isWindowPastEnd);
+
             // State 1: Completed today and locked (needs repeat unlock)
             const isCompletedLocked = isRecurring && isCompletedToday && !isRepeatUnlocked;
 
@@ -1489,6 +1509,11 @@ export function QuestList({
                           <span className="text-[8.5px] font-mono font-bold uppercase px-1.5 py-0.2 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-500/40 flex items-center gap-1">
                             <CheckCircle2 className="w-2.5 h-2.5 text-emerald-400" />
                             COMPLETED TODAY ◆
+                          </span>
+                        ) : isOvertimeActive ? (
+                          <span className="text-[8.5px] font-mono font-bold uppercase px-1.5 py-0.2 rounded bg-amber-950/90 text-amber-300 border border-amber-400/60 shadow-[0_0_8px_rgba(245,158,11,0.25)] flex items-center gap-1 animate-pulse">
+                            <Flame className="w-2.5 h-2.5 text-amber-400" />
+                            OVERTIME: {formatSecondsToDisplay(partialSeconds)} / {quest.estimated_duration_minutes}m
                           </span>
                         ) : isPartiallyDone ? (
                           <span className="text-[8.5px] font-mono font-bold uppercase px-1.5 py-0.2 rounded bg-cyan-950/90 text-cyan-300 border border-cyan-400/60 shadow-[0_0_8px_rgba(0,229,255,0.25)] flex items-center gap-1 animate-pulse">
@@ -1675,7 +1700,14 @@ export function QuestList({
                         </span>
                       )}
 
-                      {isPartiallyDone && (
+                      {isOvertimeActive && (
+                        <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-amber-950/90 text-amber-300 border border-amber-400/60 shadow-[0_0_10px_rgba(245,158,11,0.25)] flex items-center gap-1 animate-pulse">
+                          <Flame className="w-3 h-3 text-amber-400" />
+                          OVERTIME: {formatSecondsToDisplay(partialSeconds)} / {quest.estimated_duration_minutes}m
+                        </span>
+                      )}
+
+                      {isPartiallyDone && !isOvertimeActive && (
                         <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-cyan-950/90 text-cyan-300 border border-cyan-400/60 shadow-[0_0_10px_rgba(0,229,255,0.25)] flex items-center gap-1 animate-pulse">
                           <Clock className="w-3 h-3 text-cyan-400" />
                           IN PROGRESS: {formatSecondsToDisplay(partialSeconds)} / {quest.estimated_duration_minutes}m ({partialPercent}%)

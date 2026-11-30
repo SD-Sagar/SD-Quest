@@ -214,14 +214,19 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
           recurrence === "daily"
             ? [0, 1, 2, 3, 4, 5, 6]
             : recurrence === "weekdays"
-            ? [1, 2, 3, 4, 5]
-            : recurrence === "weekly"
-            ? selectedDays
-            : [],
+              ? [1, 2, 3, 4, 5]
+              : recurrence === "weekly"
+                ? selectedDays
+                : [],
         priority,
         difficulty,
         attribute_rewards: calculatedRewards,
         xp_reward: calculatedXp,
+        penalty_config: {
+          scheduled_start_time: hasTimeWindow ? startTime : undefined,
+          scheduled_end_time: hasTimeWindow ? endTime : undefined,
+          has_time_window: hasTimeWindow,
+        },
         is_manual: true,
         is_fun: isFun,
       });
@@ -287,6 +292,7 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                 onChange={(e) => {
                   const val = e.target.value as QuestCategory;
                   setCategory(val);
+                  if (hasTimeWindow) return; // Keep exact auto-calculated time window duration
                   if (val === "sleep") {
                     setSelectedAttributes(["mentality"]);
                     setDurationMinutes(480);
@@ -364,11 +370,10 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
               <button
                 type="button"
                 onClick={() => setIsDateRange(false)}
-                className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition ${
-                  !isDateRange
-                    ? "bg-cyan-500/25 text-cyan-300 border border-cyan-400/60 shadow-[0_0_8px_rgba(0,229,255,0.2)]"
-                    : "bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200"
-                }`}
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition ${!isDateRange
+                  ? "bg-cyan-500/25 text-cyan-300 border border-cyan-400/60 shadow-[0_0_8px_rgba(0,229,255,0.2)]"
+                  : "bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200"
+                  }`}
               >
                 Target Date
               </button>
@@ -378,11 +383,10 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                   setIsDateRange(true);
                   if (endDate < startDate) setEndDate(startDate);
                 }}
-                className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition ${
-                  isDateRange
-                    ? "bg-cyan-500/25 text-cyan-300 border border-cyan-400/60 shadow-[0_0_8px_rgba(0,229,255,0.2)]"
-                    : "bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200"
-                }`}
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition ${isDateRange
+                  ? "bg-cyan-500/25 text-cyan-300 border border-cyan-400/60 shadow-[0_0_8px_rgba(0,229,255,0.2)]"
+                  : "bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200"
+                  }`}
               >
                 Date Range (From – To)
               </button>
@@ -400,7 +404,7 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                       type="date"
                       value={startDate}
                       onChange={(e) => setStartDate(e.target.value)}
-                      onClick={(e) => { try { (e.target as any).showPicker?.(); } catch {} }}
+                      onClick={(e) => { try { (e.target as any).showPicker?.(); } catch { } }}
                       className="w-full rounded-xl bg-slate-950 border border-slate-700/80 px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-cyan-400 [color-scheme:dark] cursor-pointer hover:border-cyan-500/50 transition"
                     />
                   </div>
@@ -412,7 +416,7 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                       type="date"
                       value={endDate}
                       onChange={(e) => setEndDate(e.target.value)}
-                      onClick={(e) => { try { (e.target as any).showPicker?.(); } catch {} }}
+                      onClick={(e) => { try { (e.target as any).showPicker?.(); } catch { } }}
                       className="w-full rounded-xl bg-slate-950 border border-slate-700/80 px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-cyan-400 [color-scheme:dark] cursor-pointer hover:border-cyan-500/50 transition"
                     />
                   </div>
@@ -444,7 +448,7 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                     type="date"
                     value={startDate}
                     onChange={(e) => setStartDate(e.target.value)}
-                    onClick={(e) => { try { (e.target as any).showPicker?.(); } catch {} }}
+                    onClick={(e) => { try { (e.target as any).showPicker?.(); } catch { } }}
                     className="w-full rounded-xl bg-slate-950 border border-slate-700/80 px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-cyan-400 [color-scheme:dark] cursor-pointer hover:border-cyan-500/50 transition"
                   />
                 </div>
@@ -533,11 +537,10 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                       type="button"
                       key={d.val}
                       onClick={() => toggleDay(d.val)}
-                      className={`flex-1 py-1.5 rounded-lg text-[10px] font-mono font-bold transition ${
-                        selectedDays.includes(d.val)
-                          ? "bg-cyan-500/20 text-cyan-400 border border-cyan-500/60"
-                          : "bg-slate-950 text-slate-500 border border-slate-800"
-                      }`}
+                      className={`flex-1 py-1.5 rounded-lg text-[10px] font-mono font-bold transition ${selectedDays.includes(d.val)
+                        ? "bg-cyan-500/20 text-cyan-400 border border-cyan-500/60"
+                        : "bg-slate-950 text-slate-500 border border-slate-800"
+                        }`}
                     >
                       {d.day}
                     </button>
@@ -568,7 +571,7 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                       type="date"
                       value={deadlineDate}
                       onChange={(e) => setDeadlineDate(e.target.value)}
-                      onClick={(e) => { try { (e.target as any).showPicker?.(); } catch {} }}
+                      onClick={(e) => { try { (e.target as any).showPicker?.(); } catch { } }}
                       className="w-full rounded-xl bg-slate-950 border border-slate-700/80 px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-cyan-400 [color-scheme:dark] cursor-pointer hover:border-cyan-500/50 transition"
                     />
                   </div>
@@ -580,7 +583,7 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                       type="time"
                       value={deadlineTime}
                       onChange={(e) => setDeadlineTime(e.target.value)}
-                      onClick={(e) => { try { (e.target as any).showPicker?.(); } catch {} }}
+                      onClick={(e) => { try { (e.target as any).showPicker?.(); } catch { } }}
                       className="w-full rounded-xl bg-slate-950 border border-slate-700/80 px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-cyan-400 [color-scheme:dark] cursor-pointer hover:border-cyan-500/50 transition"
                     />
                   </div>
@@ -596,47 +599,62 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                 <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
                   Duration (Min)
                 </label>
-                {numDuration >= 60 && (
+                {hasTimeWindow ? (
+                  <span className="text-[9px] font-mono text-cyan-300 bg-cyan-950/80 border border-cyan-500/40 px-1 py-0.2 rounded font-bold">
+                    AUTO
+                  </span>
+                ) : numDuration >= 60 ? (
                   <span className="text-[10px] font-mono text-cyan-400 font-bold">
                     ≈ {formatDurationDisplay(numDuration)}
                   </span>
-                )}
+                ) : null}
               </div>
-              <div className="flex items-center bg-slate-950 border border-slate-700 rounded-xl p-0.5 focus-within:border-cyan-400">
-                <button
-                  type="button"
-                  onClick={() => {
-                    triggerHaptic("light");
-                    setDurationMinutes((prev) => Math.max(5, (Number(prev) || 45) - 5));
-                  }}
-                  className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white transition shrink-0"
+              {hasTimeWindow ? (
+                <div
+                  title="Auto-calculated from Start & End Time Window"
+                  className="flex items-center justify-center bg-cyan-950/40 border border-cyan-500/40 rounded-xl py-1.5 px-2 text-center"
                 >
-                  <Minus className="w-3.5 h-3.5" />
-                </button>
-                <input
-                  type="number"
-                  min={5}
-                  max={1440}
-                  step={5}
-                  value={durationMinutes}
-                  onChange={(e) => setDurationMinutes(e.target.value)}
-                  onBlur={() => {
-                    const val = Math.min(1440, Math.max(5, Number(durationMinutes) || 45));
-                    setDurationMinutes(val);
-                  }}
-                  className="w-full text-center bg-transparent py-1 text-xs font-mono font-bold text-white focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    triggerHaptic("light");
-                    setDurationMinutes((prev) => Math.min(1440, (Number(prev) || 45) + 5));
-                  }}
-                  className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white transition shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </div>
+                  <span className="text-xs font-mono font-black text-cyan-300">
+                    {numDuration}m ({formatDurationDisplay(numDuration)})
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-center bg-slate-950 border border-slate-700 rounded-xl p-0.5 focus-within:border-cyan-400">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic("light");
+                      setDurationMinutes((prev) => Math.max(5, (Number(prev) || 45) - 5));
+                    }}
+                    className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white transition shrink-0"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <input
+                    type="number"
+                    min={5}
+                    max={1440}
+                    step={5}
+                    value={durationMinutes}
+                    onChange={(e) => setDurationMinutes(e.target.value)}
+                    onBlur={() => {
+                      const val = Math.min(1440, Math.max(5, Number(durationMinutes) || 45));
+                      setDurationMinutes(val);
+                    }}
+                    className="w-full text-center bg-transparent py-1 text-xs font-mono font-bold text-white focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic("light");
+                      setDurationMinutes((prev) => Math.min(1440, (Number(prev) || 45) + 5));
+                    }}
+                    className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white transition shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
             </div>
 
             <div>
@@ -710,9 +728,9 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                         <span>MEDITATION &amp; MINDFULNESS STASIS</span>
                       </div>
                       <p className="text-slate-300 leading-relaxed">
-                        • <strong>+mentality, +discipline &amp; +endurance</strong> are mandatory locked attributes.<br/>
-                        • Mental fatigue purges at half the speed of pure fun.<br/>
-                        • If <strong>+intelligence</strong> is attached: Physical fatigue stays <strong>0%</strong>.<br/>
+                        • <strong>+mentality, +discipline &amp; +endurance</strong> are mandatory locked attributes.<br />
+                        • Mental fatigue purges at half the speed of pure fun.<br />
+                        • If <strong>+intelligence</strong> is attached: Physical fatigue stays <strong>0%</strong>.<br />
                         • If physical posture stats (<strong>strength, vitality, agility</strong>) are attached: Non-linear posture fatigue builds to 85% at 30m (Level 1).
                       </p>
                     </div>
@@ -737,9 +755,9 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                           </button>
                         </div>
                         <p className="text-slate-300 text-[10.5px] leading-relaxed">
-                          • <strong>+mentality, +discipline &amp; +endurance</strong> are locked.<br/>
-                          • Mental fatigue purges at half the speed of pure fun.<br/>
-                          • If <strong>+intelligence</strong> is attached: Physical fatigue stays <strong>0%</strong>.<br/>
+                          • <strong>+mentality, +discipline &amp; +endurance</strong> are locked.<br />
+                          • Mental fatigue purges at half the speed of pure fun.<br />
+                          • If <strong>+intelligence</strong> is attached: Physical fatigue stays <strong>0%</strong>.<br />
                           • If physical posture stats (<strong>strength, vitality, agility</strong>) are attached: Non-linear posture strain builds to 85% at 30m (Level 1).
                         </p>
                       </div>
@@ -754,11 +772,10 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                         triggerHaptic("light");
                         setSelectedAttributes([]);
                       }}
-                      className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition flex items-center gap-1 ${
-                        selectedAttributes.length === 0
-                          ? "bg-purple-950 border border-purple-400 text-purple-300 shadow-[0_0_10px_rgba(168,85,247,0.35)]"
-                          : "bg-slate-900 text-slate-400 border border-slate-800 hover:text-white"
-                      }`}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition flex items-center gap-1 ${selectedAttributes.length === 0
+                        ? "bg-purple-950 border border-purple-400 text-purple-300 shadow-[0_0_10px_rgba(168,85,247,0.35)]"
+                        : "bg-slate-900 text-slate-400 border border-slate-800 hover:text-white"
+                        }`}
                     >
                       <span>🎮 0 Stats (Pure Fun)</span>
                     </button>
@@ -768,11 +785,10 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                         triggerHaptic("light");
                         setSelectedAttributes(["discipline", "intelligence"]);
                       }}
-                      className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition flex items-center gap-1 ${
-                        selectedAttributes.length > 0
-                          ? "bg-cyan-950 border border-cyan-400 text-cyan-300 shadow-[0_0_10px_rgba(0,229,255,0.3)]"
-                          : "bg-slate-900 text-slate-400 border border-slate-800 hover:text-white"
-                      }`}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition flex items-center gap-1 ${selectedAttributes.length > 0
+                        ? "bg-cyan-950 border border-cyan-400 text-cyan-300 shadow-[0_0_10px_rgba(0,229,255,0.3)]"
+                        : "bg-slate-900 text-slate-400 border border-slate-800 hover:text-white"
+                        }`}
                     >
                       <span>⚡ Growth Fun (With Stats)</span>
                     </button>
@@ -786,8 +802,8 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                       <span>PURE RECREATION PROTOCOL ACTIVE</span>
                     </div>
                     <p className="text-slate-300 text-[10.5px] leading-relaxed">
-                      • <strong>0 Stat Growth</strong>: Dedicated to pure downtime, leisure, movies, or gaming.<br/>
-                      • <strong>100% Mental Purge</strong>: Relieves mental fatigue at maximum biological speed.<br/>
+                      • <strong>0 Stat Growth</strong>: Dedicated to pure downtime, leisure, movies, or gaming.<br />
+                      • <strong>100% Mental Purge</strong>: Relieves mental fatigue at maximum biological speed.<br />
                       • <strong>Overtime Strict Penalty</strong>: Exceeding scheduled duration triggers <strong>-0.50 XP/sec drain</strong> unless protected by a Grace Coin.
                     </p>
                   </div>
@@ -802,11 +818,10 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                           type="button"
                           key={attr}
                           onClick={() => toggleAttribute(attr)}
-                          className={`px-2.5 py-1 rounded-xl text-xs font-mono capitalize transition flex items-center gap-1 ${
-                            selectedAttributes.includes(attr)
-                              ? "bg-cyan-500/20 text-cyan-400 border border-cyan-500/40 shadow-sm"
-                              : "bg-slate-900 text-slate-500 border border-slate-800"
-                          } ${isLocked ? "cursor-not-allowed opacity-90 border-cyan-400" : ""}`}
+                          className={`px-2.5 py-1 rounded-xl text-xs font-mono capitalize transition flex items-center gap-1 ${selectedAttributes.includes(attr)
+                            ? "bg-cyan-500/20 text-cyan-400 border border-cyan-500/40 shadow-sm"
+                            : "bg-slate-900 text-slate-500 border border-slate-800"
+                            } ${isLocked ? "cursor-not-allowed opacity-90 border-cyan-400" : ""}`}
                         >
                           {isLocked && <span className="text-[10px]">🔒</span>}
                           <span>+{attr}</span>
@@ -847,11 +862,10 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                     setSelectedAttributes(["discipline", "intelligence"]);
                   }
                 }}
-                className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition shrink-0 ${
-                  isFun
-                    ? "bg-purple-500/25 text-purple-300 border border-purple-400 shadow-[0_0_12px_rgba(168,85,247,0.4)]"
-                    : "bg-slate-950 text-slate-400 border border-slate-700 hover:text-white"
-                }`}
+                className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition shrink-0 ${isFun
+                  ? "bg-purple-500/25 text-purple-300 border border-purple-400 shadow-[0_0_12px_rgba(168,85,247,0.4)]"
+                  : "bg-slate-950 text-slate-400 border border-slate-700 hover:text-white"
+                  }`}
               >
                 <span>{isFun ? (selectedAttributes.length === 0 ? "PURE FUN (0 STATS)" : "GROWTH FUN") : "STANDARD"}</span>
               </button>
@@ -876,8 +890,8 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                 {Object.keys(calculatedRewards).length === 0
                   ? "None (Pure Recreation • 0 Stats)"
                   : Object.entries(calculatedRewards)
-                      .map(([k, v]) => `+${v} ${k.slice(0, 3)}`)
-                      .join(" • ")}
+                    .map(([k, v]) => `+${v} ${k.slice(0, 3)}`)
+                    .join(" • ")}
               </span>
             </div>
           </div>
