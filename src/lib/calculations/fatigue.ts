@@ -169,7 +169,8 @@ export function getFatigueStatus(mentalFatigue = 0, physicalFatigue = 0): Fatigu
  */
 export function getEmergencyPushupTarget(hunterLevel = 1): number {
   const safeLevel = Math.max(1, Number(hunterLevel) || 1);
-  return Math.min(200, 100 + (safeLevel - 1) * 5);
+  const tierIncrements = Math.floor((safeLevel - 1) / 5);
+  return Math.min(200, 100 + tierIncrements * 5);
 }
 
 /**

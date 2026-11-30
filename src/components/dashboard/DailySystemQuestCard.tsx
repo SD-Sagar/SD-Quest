@@ -91,7 +91,7 @@ export function DailySystemQuestCard({
   let task1Title = "1. Physical Conditioning";
   let task1Subtitle = isRestDay
     ? "Recovery Protocol"
-    : (isMainGoalCompleted && !workoutCompleted ? "Main Directive Conquered" : "Today's Split, 100 Pushups or Main Quest");
+    : (isMainGoalCompleted && !workoutCompleted ? "Main Directive Conquered" : `Today's Split, ${targetPushups} Pushups or Main Quest`);
 
   if (mainQuestDomain === "career") {
     task1Title = "1. Career & Professional Focus";

@@ -110,7 +110,7 @@ export function EmergencyPushupModal({
               <span>{targetReps} STRICT PUSH-UPS</span>
             </h2>
             <p className="text-[11px] text-slate-400 font-hud">
-              Level {hunterLevel} Requirement (+5 reps per level, capped at 200).
+              Level {hunterLevel} Requirement (+5 reps every 5 levels, capped at 200).
             </p>
           </div>
           <button

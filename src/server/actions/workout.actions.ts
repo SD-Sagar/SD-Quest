@@ -156,7 +156,7 @@ export async function logEmergencyPushupsAction(params: {
   const profile = await PlayerRepository.getProfile(user.id);
   const attrs = await PlayerRepository.getAttributes(user.id);
   const level = Math.max(1, profile?.current_level || 1);
-  const targetReps = getEmergencyPushupTarget(level); // 100 base, +5 per level, capped at 200
+  const targetReps = getEmergencyPushupTarget(level); // 100 base, +5 reps every 5 levels, capped at 200
 
   // 2. Determine today's day of week
   const dayNames: DayOfWeek[] = [
