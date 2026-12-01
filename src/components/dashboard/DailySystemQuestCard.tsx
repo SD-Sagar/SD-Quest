@@ -397,12 +397,12 @@ export function DailySystemQuestCard({
               </div>
               {claimRewardInfo.graceCoinsAwarded ? (
                 <div className="text-xs font-bold text-amber-300 font-mono">
-                  🪙 +{claimRewardInfo.graceCoinsAwarded} GRACE COIN GRANTED
+                  🪙 +{claimRewardInfo.graceCoinsAwarded} GRACE COIN{claimRewardInfo.graceCoinsAwarded > 1 ? "S" : ""} GRANTED
                 </div>
               ) : null}
-              {claimRewardInfo.bonusStatPoints ? (
-                <div className="text-xs font-bold text-amber-300 font-mono">
-                  ★ 7-DAY MILESTONE PERK: +{claimRewardInfo.bonusStatPoints} STAT POINT GRANTED!
+              {claimRewardInfo.isMilestone ? (
+                <div className="text-xs font-bold text-cyan-300 font-mono">
+                  ★ 7-DAY STREAK MILESTONE BONUS APPLIED!
                 </div>
               ) : null}
             </div>

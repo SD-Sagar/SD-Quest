@@ -48,11 +48,9 @@ export function CharacterHUD({
   onOpenSanctuaryModal,
 }: CharacterHUDProps) {
   const [isStatModalOpen, setIsStatModalOpen] = useState(false);
-  const [statModalTab, setStatModalTab] = useState<"stats" | "grace">("stats");
   const [isAttributesExpanded, setIsAttributesExpanded] = useState(false);
   const [selectedStatusDrawer, setSelectedStatusDrawer] = useState<any | null>(null);
   const age = calculateAge(profile.dob);
-  const unallocatedPoints = profile.unallocated_stat_points || 0;
   const graceCoinsCount = profile.grace_coins ?? (profile.active_session_state as any)?.grace_coins ?? 0;
   const poisonInfo = getRemainingPoisonTime(profile.poison_expires_at);
 
@@ -359,27 +357,11 @@ export function CharacterHUD({
               <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-cyan-950/80 text-cyan-300 border border-cyan-500/50 shadow-[0_0_8px_rgba(0,229,255,0.3)]">
                 LVL {profile.current_level}
               </span>
-              {unallocatedPoints > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    triggerHaptic("heavy");
-                    setStatModalTab("stats");
-                    setIsStatModalOpen(true);
-                  }}
-                  className="px-2.5 py-0.5 rounded-lg bg-white hover:bg-slate-100 text-blue-600 border border-blue-400/50 text-[11px] font-mono font-black uppercase tracking-wider animate-pulse flex items-center gap-1.5 shadow-[0_0_15px_rgba(255,255,255,0.7)] transition"
-                  title="Stat Allocation Points Available!"
-                >
-                  <Sparkles className="w-3.5 h-3.5 fill-blue-600 text-blue-600" />
-                  <span>{unallocatedPoints} STAT PTS</span>
-                </button>
-              )}
               {graceCoinsCount > 0 && (
                 <button
                   type="button"
                   onClick={() => {
                     triggerHaptic("medium");
-                    setStatModalTab("grace");
                     setIsStatModalOpen(true);
                   }}
                   title="Grace Coins: Open Sanctuary Purification or shield +60m fun overtime"
@@ -924,13 +906,12 @@ export function CharacterHUD({
         )}
       </div>
 
-      {/* Stat Allocation & Grace Coin Sanctuary Modal */}
+      {/* Grace Coin Sanctuary Modal */}
       {isStatModalOpen && (
         <StatAllocationModal
           isOpen={isStatModalOpen}
           profile={profile}
           attributes={attributes}
-          initialTab={statModalTab}
           onClose={() => setIsStatModalOpen(false)}
         />
       )}

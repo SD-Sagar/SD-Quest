@@ -644,7 +644,6 @@ export class PlayerRepository {
     let graceCoinsDelta = 0;
 
     if (transition.isPromoted && transition.levelsDelta > 0) {
-      newStatPoints += transition.levelsDelta * 3;
       graceCoinsDelta += transition.levelsDelta * 1; // +1 Grace Coin per Level Up
     }
 
@@ -1101,10 +1100,6 @@ export class PlayerRepository {
       },
       updated_at: new Date().toISOString(),
     };
-
-    if (harvest.bonusStatPoints > 0) {
-      claimLockPayload.unallocated_stat_points = (profile.unallocated_stat_points || 0) + harvest.bonusStatPoints;
-    }
 
     let claimQuery = supabase
       .from("profiles")

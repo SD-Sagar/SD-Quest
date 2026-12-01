@@ -238,9 +238,9 @@ export function calculateDailyCrateHarvest(
   const totalXpAwarded = Math.round(baseXp * multInfo.multiplier);
   const bonusXpFromStreak = totalXpAwarded - baseXp;
 
-  // 7-Day Milestone Perks
+  // 7-Day Milestone Perks (Awards +3 Bonus Grace Coins in PlayerRepository; manual stat points disabled)
   const isMilestone = newStreak > 0 && newStreak % 7 === 0;
-  const bonusStatPoints = isMilestone ? 1 : 0;
+  const bonusStatPoints = 0;
 
   return {
     newStreak,
