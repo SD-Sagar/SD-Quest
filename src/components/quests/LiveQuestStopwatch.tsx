@@ -16,6 +16,7 @@ import {
 import { useAppDispatch, useAppSelector } from "@/store";
 import { endQuestSession, minimizeQuestSession, updateQuestLiveFatigue } from "@/store/slices/questUiSlice";
 import { triggerHaptic } from "@/lib/utils";
+import { getLocalDateStr } from "@/lib/date";
 import confetti from "canvas-confetti";
 import { Play, Pause, X, CheckCircle2, Zap, Flame, Shield, Minimize2, AlertTriangle, Moon, Lock } from "lucide-react";
 import { Quest, AttributeType } from "@/types";
@@ -125,6 +126,7 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
           if (telemetry.mentalFatigue !== undefined) initialMnt = telemetry.mentalFatigue;
           if (telemetry.physicalFatigue !== undefined) initialPhy = telemetry.physicalFatigue;
           if (telemetry.hunterLevel !== undefined) initLvl = telemetry.hunterLevel;
+          if (telemetry.graceCoins !== undefined) setGraceCoinsAvailable(telemetry.graceCoins);
         }
 
         if (active) {
@@ -142,7 +144,7 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
           }
         } else if (!startTimeIso && !quest.started_at) {
           // Register fresh session in Supabase for cross-device & offline tracking
-          const today = new Date().toISOString().split("T")[0];
+          const today = getLocalDateStr();
           const isContinuingToday =
             (quest.status === "in_progress" || quest.last_completed_date === today) &&
             quest.status !== "completed";
@@ -300,7 +302,7 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
     };
   }, [scheduledWindow, currentWallClock]);
 
-  const todayStr = new Date().toISOString().split("T")[0];
+  const todayStr = getLocalDateStr();
   const isPartiallyDoneToday =
     (quest.status === "in_progress" || quest.last_completed_date === todayStr) &&
     quest.status !== "completed";

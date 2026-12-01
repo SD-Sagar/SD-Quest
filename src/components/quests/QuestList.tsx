@@ -14,6 +14,7 @@ import { getTodaysWorkoutsAction } from "@/server/actions/workout.actions";
 import { saveActiveSessionAction, clearActiveSessionAction, logManualSleepSessionAction } from "@/server/actions/player.actions";
 import { calculateCircadianAwakeStatus, calculatePassiveFatigueDecay } from "@/lib/calculations/fatigue";
 import { triggerHaptic } from "@/lib/utils";
+import { getLocalDateStr, extractLocalDateFromTimestamp } from "@/lib/date";
 import { playQuestCompleteSound } from "@/lib/audio/soundEffects";
 import confetti from "canvas-confetti";
 import { Quest, QuestCategory, Profile } from "@/types";
@@ -192,22 +193,39 @@ export function QuestList({
       }
     };
 
+    const handleDayRollover = (e: any) => {
+      const nextDay = e?.detail?.newDate || getLocalDateStr();
+      setTodayStr(nextDay);
+      setUnlockedRepeats({});
+      setUnlockedOffDays({});
+      setCompletedWorkouts([]);
+      getTodaysWorkoutsAction()
+        .then((sessions) => setCompletedWorkouts(sessions || []))
+        .catch(() => {});
+      router.refresh();
+    };
+
     window.addEventListener("workoutCompleted", handleWorkoutCompleted);
-    return () => window.removeEventListener("workoutCompleted", handleWorkoutCompleted);
-  }, []);
+    window.addEventListener("dayRollover", handleDayRollover);
+    return () => {
+      window.removeEventListener("workoutCompleted", handleWorkoutCompleted);
+      window.removeEventListener("dayRollover", handleDayRollover);
+    };
+  }, [router]);
 
-  const todayStr = new Date().toISOString().split("T")[0];
-  const currentDayOfWeek = new Date().getDay(); // 0 = Sun, 1 = Mon ... 6 = Sat
+  const [todayStr, setTodayStr] = useState<string>(() => getLocalDateStr());
+  const currentDayOfWeek = useMemo(() => new Date(todayStr + "T12:00:00").getDay(), [todayStr]); // 0 = Sun ... 6 = Sat
 
-  // Unlocked state records for repeat sessions and off-day sessions
+  // Unlocked state records and double-tap protection
   const [unlockedRepeats, setUnlockedRepeats] = useState<Record<string, boolean>>({});
   const [unlockedOffDays, setUnlockedOffDays] = useState<Record<string, boolean>>({});
   const [unlockLoadingId, setUnlockLoadingId] = useState<string | null>(null);
+  const [completingIds, setCompletingIds] = useState<Record<string, boolean>>({});
 
-  // Check if a quest was completed today
+  // Check if a quest was completed today (strictly in user's local calendar date)
   const isQuestCompletedToday = (q: Quest) => {
     if (q.status !== "completed") return false;
-    const doneDate = q.last_completed_date || (q.completed_at ? q.completed_at.split("T")[0] : null);
+    const doneDate = q.last_completed_date || extractLocalDateFromTimestamp(q.completed_at);
     return doneDate === todayStr;
   };
 
@@ -273,8 +291,11 @@ export function QuestList({
     if (viewMode === "today") {
       const isRecurring = Boolean(q.recurrence && q.recurrence !== "none");
       if (!isRecurring) {
-        // Normal one-time quest: once completed, vanish immediately from Today into Archive!
-        if (q.status === "completed") return false;
+        // Keep quests completed TODAY visible and badged as Completed Today;
+        // Archive previous-day completed quests cleanly.
+        if (q.status === "completed") {
+          return isQuestCompletedToday(q);
+        }
         return isQuestScheduledForToday(q);
       }
       // Recurring quests (daily, weekdays, weekly): never leave Today view!
@@ -546,11 +567,14 @@ export function QuestList({
   };
 
   const handleComplete = (quest: Quest) => {
+    if (completingIds[quest.id]) return;
+
     const isRepeat = Boolean(unlockedRepeats[quest.id]);
     const isOffDay = Boolean(unlockedOffDays[quest.id]);
 
     if (quest.status === "completed" && !isRepeat) return;
 
+    setCompletingIds((prev) => ({ ...prev, [quest.id]: true }));
     triggerHaptic("success");
     playQuestCompleteSound();
     confetti({
@@ -560,19 +584,30 @@ export function QuestList({
     });
 
     startTransition(async () => {
-      if (isQuestActive && activeQuestInRedux?.id === quest.id) {
-        dispatch(endQuestSession());
-        await clearActiveSessionAction().catch(() => {});
-      }
-      await completeQuestAction(quest.id, undefined, {
-        isRepeatSession: isRepeat,
-        isOffDaySession: isOffDay,
-      });
-      if (isRepeat) {
-        setUnlockedRepeats((prev) => ({ ...prev, [quest.id]: false }));
-      }
-      if (isOffDay) {
-        setUnlockedOffDays((prev) => ({ ...prev, [quest.id]: false }));
+      try {
+        if (isQuestActive && activeQuestInRedux?.id === quest.id) {
+          dispatch(endQuestSession());
+          await clearActiveSessionAction().catch(() => {});
+        }
+        await completeQuestAction(quest.id, undefined, {
+          isRepeatSession: isRepeat,
+          isOffDaySession: isOffDay,
+        });
+        if (isRepeat) {
+          setUnlockedRepeats((prev) => ({ ...prev, [quest.id]: false }));
+        }
+        if (isOffDay) {
+          setUnlockedOffDays((prev) => ({ ...prev, [quest.id]: false }));
+        }
+        router.refresh();
+      } catch (err) {
+        console.error("Failed to complete quest:", err);
+      } finally {
+        setCompletingIds((prev) => {
+          const next = { ...prev };
+          delete next[quest.id];
+          return next;
+        });
       }
     });
   };
@@ -1444,14 +1479,15 @@ export function QuestList({
             }
             const isOvertimeActive = isPartiallyDone && (partialSeconds >= targetDurationSeconds || isWindowPastEnd);
 
-            // State 1: Completed today and locked (needs repeat unlock)
-            const isCompletedLocked = isRecurring && isCompletedToday && !isRepeatUnlocked;
+            // State 1: Completed today and locked (needs repeat unlock — applies to ALL quests completed today!)
+            const isCompletedLocked = isCompletedToday && !isRepeatUnlocked;
 
             // State 2: Scheduled for another day (off-day) and not yet off-day unlocked and not completed today
             const isOffDayLocked = isRecurring && !isScheduledToday && !isOffDayUnlocked && !isCompletedToday;
 
-            // State 3: Normal one-time quest that is completed (viewed in Archive)
-            const isNormalCompleted = !isRecurring && quest.status === "completed";
+            // State 3: Archived one-time quest completed on a previous day
+            const isNormalCompleted = !isRecurring && quest.status === "completed" && !isCompletedToday;
+            const isCompletingThis = Boolean(completingIds[quest.id]);
 
             const isCurrentQuestActive = isQuestActive && activeQuestInRedux?.id === quest.id;
             const isPrimaryDomainMainQuest = primaryDomainQuest?.id === quest.id;
@@ -1620,11 +1656,16 @@ export function QuestList({
                           </button>
                           <button
                             type="button"
+                            disabled={isCompletingThis}
                             onClick={() => handleComplete(quest)}
-                            className="p-1.5 rounded-lg bg-cyan-500/20 border border-cyan-500/40 text-cyan-400 hover:bg-cyan-500 hover:text-black transition"
+                            className="p-1.5 rounded-lg bg-cyan-500/20 border border-cyan-500/40 text-cyan-400 hover:bg-cyan-500 hover:text-black transition disabled:opacity-50"
                             title="Complete directive"
                           >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            {isCompletingThis ? (
+                              <Clock className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            )}
                           </button>
                         </>
                       ) : null}
@@ -1873,11 +1914,16 @@ export function QuestList({
 
                         <button
                           type="button"
+                          disabled={isCompletingThis}
                           onClick={() => handleComplete(quest)}
-                          className="p-2 rounded-xl bg-cyan-500/20 border border-cyan-500/40 text-cyan-400 hover:bg-cyan-500 hover:text-black transition"
+                          className="p-2 rounded-xl bg-cyan-500/20 border border-cyan-500/40 text-cyan-400 hover:bg-cyan-500 hover:text-black transition disabled:opacity-50"
                           title="Quick Complete"
                         >
-                          <CheckCircle2 className="w-4 h-4" />
+                          {isCompletingThis ? (
+                            <Clock className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="w-4 h-4" />
+                          )}
                         </button>
                       </>
                     ) : null}

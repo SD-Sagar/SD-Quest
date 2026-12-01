@@ -9,6 +9,8 @@ import {
   calculateRetrospectiveFatigue,
   calculateDynamicFatigueRecovery,
 } from "@/lib/calculations/fatigue";
+import { extractLocalDateFromTimestamp } from "@/lib/date";
+import { resolveServerLocalContext } from "@/lib/server-date";
 import { revalidatePath } from "next/cache";
 
 export async function finishWorkoutAction(params: {
@@ -90,8 +92,7 @@ export async function getTodaySkippingStatusAction(): Promise<{
 
   if (!user) return { alreadyCompleted: false, count: 0, source: "none" };
 
-  const todayStr = new Date().toISOString().split("T")[0];
-  const todayStart = `${todayStr}T00:00:00.000Z`;
+  const { todayStr, timeZone, startUtcIso, endUtcIso } = await resolveServerLocalContext();
 
   try {
     // 1. Check if a workout completed today already cleared >= 100 skips
@@ -100,7 +101,8 @@ export async function getTodaySkippingStatusAction(): Promise<{
       .select("skipping_completed, completed_at")
       .eq("user_id", user.id)
       .eq("status", "completed")
-      .gte("completed_at", todayStart)
+      .gte("completed_at", startUtcIso)
+      .lte("completed_at", endUtcIso)
       .gte("skipping_completed", 100);
 
     if (workouts && workouts.length > 0) {
@@ -116,11 +118,11 @@ export async function getTodaySkippingStatusAction(): Promise<{
       .eq("status", "completed")
       .ilike("title", "%skip%");
 
-    const completedTodayQuest = quests?.find(
-      (q) =>
-        q.last_completed_date === todayStr ||
-        (q.completed_at && q.completed_at.startsWith(todayStr))
-    );
+    const completedTodayQuest = quests?.find((q) => {
+      const doneDate =
+        q.last_completed_date || extractLocalDateFromTimestamp(q.completed_at, timeZone);
+      return doneDate === todayStr;
+    });
 
     if (completedTodayQuest) {
       return { alreadyCompleted: true, count: 100, source: "quest" };
@@ -158,26 +160,17 @@ export async function logEmergencyPushupsAction(params: {
   const level = Math.max(1, profile?.current_level || 1);
   const targetReps = getEmergencyPushupTarget(level); // 100 base, +5 reps every 5 levels, capped at 200
 
-  // 2. Determine today's day of week
-  const dayNames: DayOfWeek[] = [
-    "Sunday",
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-  ];
-  const todayName = dayNames[new Date().getDay()];
+  // 2. Determine today's day of week & local UTC bounds
+  const { todayStr, dayName: todayName, startUtcIso, endUtcIso } = await resolveServerLocalContext();
 
   // Check if today's split is already completed
-  const todayStart = `${new Date().toISOString().split("T")[0]}T00:00:00.000Z`;
   const { data: existingSessions } = await supabase
     .from("workout_sessions")
     .select("id, split_day, title, notes")
     .eq("user_id", user.id)
     .eq("status", "completed")
-    .gte("completed_at", todayStart);
+    .gte("completed_at", startUtcIso)
+    .lte("completed_at", endUtcIso);
 
   const isAlreadyDone = existingSessions?.some(
     (s) =>
@@ -288,7 +281,7 @@ export async function logEmergencyPushupsAction(params: {
     })
     .eq("id", user.id);
 
-  // 8. Grant XP and Attributes
+  // 8. Grant XP and Attributes & auto-evaluate streak qualification
   const baseXp = 250;
   const xpReward = await PlayerRepository.grantXpAndAttributes({
     userId: user.id,
@@ -303,6 +296,12 @@ export async function logEmergencyPushupsAction(params: {
     sourceId: session.id,
     notes: `Emergency Protocol: ${targetReps} Push-Ups cleared (${caloriesBurned} kcal • ${totalTonnageKg}kg volume)`,
   });
+
+  try {
+    await PlayerRepository.autoSecureStreakIfQualified(user.id, todayStr);
+  } catch {
+    // non-fatal
+  }
 
   revalidatePath("/");
   revalidatePath("/gym");

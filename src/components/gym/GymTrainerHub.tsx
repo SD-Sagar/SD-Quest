@@ -34,6 +34,7 @@ import { ExerciseCodexModal } from "./ExerciseCodexModal";
 import { CustomPlanManager } from "./CustomPlanManager";
 import { EmergencyPushupModal } from "./EmergencyPushupModal";
 import { getEmergencyPushupTarget } from "@/lib/calculations/fatigue";
+import { getLocalDayOfWeek } from "@/lib/date";
 import {
   EquipmentInventory,
   ExerciseDefinition,
@@ -89,6 +90,8 @@ interface GymTrainerHubProps {
   initialCompletedSessions?: any[];
   initialActiveSession?: any | null;
   profile?: Profile | null;
+  serverDayName?: DayOfWeek;
+  isPushupQuestCompletedToday?: boolean;
 }
 
 export function GymTrainerHub({
@@ -99,25 +102,16 @@ export function GymTrainerHub({
   initialCompletedSessions = [],
   initialActiveSession = null,
   profile = null,
+  serverDayName,
+  isPushupQuestCompletedToday = false,
 }: GymTrainerHubProps) {
   const dispatch = useAppDispatch();
 
   // Mode Switch: System vs Custom
   const [workoutMode, setWorkoutMode] = useState<"system" | "custom">("system");
 
-  // Auto-detect current weekday
-  const currentDayIndex = new Date().getDay();
-  const dayNames: DayOfWeek[] = [
-    "Sunday",
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-  ];
-  const todayName = dayNames[currentDayIndex];
-
+  // Auto-detect current weekday (reactive across midnight transitions)
+  const [todayName, setTodayName] = useState<DayOfWeek>(() => serverDayName || getLocalDayOfWeek());
   const [selectedDay, setSelectedDay] = useState<DayOfWeek>(todayName);
   const [selectedExerciseForModal, setSelectedExerciseForModal] = useState<MasterExercise | null>(null);
   const [arsenalEquipType, setArsenalEquipType] = useState<
@@ -211,8 +205,22 @@ export function GymTrainerHub({
         }, 6500);
       }
     };
+    const handleDayRollover = () => {
+      const nextDayName = getLocalDayOfWeek();
+      setTodayName(nextDayName);
+      setSelectedDay(nextDayName);
+      setTodaysCompletedSessions([]);
+      getTodaysWorkoutsAction()
+        .then((sessions) => setTodaysCompletedSessions(sessions || []))
+        .catch(() => {});
+    };
+
     window.addEventListener("workoutCompleted", handleWorkoutCompleted);
-    return () => window.removeEventListener("workoutCompleted", handleWorkoutCompleted);
+    window.addEventListener("dayRollover", handleDayRollover);
+    return () => {
+      window.removeEventListener("workoutCompleted", handleWorkoutCompleted);
+      window.removeEventListener("dayRollover", handleDayRollover);
+    };
   }, []);
 
   const currentSplit = SPLIT_SCHEDULE.find((s) => s.day === selectedDay) || SPLIT_SCHEDULE[1];
@@ -220,15 +228,16 @@ export function GymTrainerHub({
   const bellyExercises = getDailyBellyProtocol(selectedDay);
   const isSunday = selectedDay === "Sunday";
 
-  // A full split is completed only by a full training session, NOT a single exercise solo trial
+  // A full split is completed by a full training session OR today's push-ups quest, NOT a single-exercise solo trial
   const isFullSplitSession = (s: any) =>
     !s.title?.toLowerCase().startsWith("solo trial") &&
     !s.notes?.includes("[SOLO_TRIAL]") &&
     !s.notes?.includes("[SINGLE_EXERCISE]");
 
-  const isTodayCompleted = todaysCompletedSessions.length > 0 && todaysCompletedSessions.some(
-    (s) => s.split_day === todayName && isFullSplitSession(s)
-  );
+  const isTodayCompleted =
+    Boolean(isPushupQuestCompletedToday) ||
+    (todaysCompletedSessions.length > 0 &&
+      todaysCompletedSessions.some((s) => s.split_day === todayName && isFullSplitSession(s)));
 
   // If today's workout is already completed, automatically purge any leftover in-progress session
   useEffect(() => {

@@ -14,6 +14,7 @@ import { getActiveSessionAction, clearActiveSessionAction, syncFatigueOnSessionA
 import { ActiveWorkoutModal } from "./ActiveWorkoutModal";
 import { LiveQuestStopwatch } from "@/components/quests/LiveQuestStopwatch";
 import { triggerHaptic } from "@/lib/utils";
+import { getLocalDateStr } from "@/lib/date";
 import { Dumbbell, Clock, Maximize2, X, ChevronDown, ChevronUp } from "lucide-react";
 import { calculateSessionFatigueDelta, calculatePassiveFatigueDecay, determineTaskDomain } from "@/lib/calculations/fatigue";
 import { AttributeType } from "@/types";
@@ -259,7 +260,7 @@ export function GlobalWorkoutHost() {
     const targetMins = activeQuest.estimated_duration_minutes || 60;
     const targetSecs = targetMins * 60;
 
-    const todayStr = new Date().toISOString().split("T")[0];
+    const todayStr = getLocalDateStr();
     const isPartiallyDoneToday =
       (activeQuest.status === "in_progress" || activeQuest.last_completed_date === todayStr) &&
       activeQuest.status !== "completed";

@@ -9,6 +9,8 @@ import {
   SleepProtocolResult,
 } from "@/lib/calculations/fatigue";
 import { calculateLevelTransition, calculateXpForNextLevel, getRankForLevel } from "@/lib/calculations/rpg";
+import { extractLocalDateFromTimestamp } from "@/lib/date";
+import { resolveServerLocalContext } from "@/lib/server-date";
 
 export class PlayerRepository {
   static async getProfile(userId: string): Promise<Profile | null> {
@@ -133,7 +135,7 @@ export class PlayerRepository {
     // A complete level is wiped out, XP is set to 99% of that previous level,
     // and the Chicken Status Debuff is inflicted for 7 full days!
     if (profile.last_streak_date && profile.condition !== "medical_sanctuary") {
-      const today = new Date().toISOString().split("T")[0];
+      const { todayStr: today } = await resolveServerLocalContext();
       const d1 = new Date(today + "T00:00:00Z");
       const d2 = new Date(profile.last_streak_date + "T00:00:00Z");
       const daysSinceLastStreak = Math.round((d1.getTime() - d2.getTime()) / (1000 * 3600 * 24));
@@ -291,8 +293,9 @@ export class PlayerRepository {
       fitness_objective: profileData.fitness_objective || "Hypertrophy & Lifelong Physical Conditioning",
       current_level: 1,
       current_xp: 0,
-      xp_to_next_level: 500,
+      xp_to_next_level: calculateXpForNextLevel(1),
       unallocated_stat_points: 0,
+      grace_coins: 0,
       current_streak: 0,
       longest_streak: 0,
       last_streak_date: null,
@@ -321,6 +324,7 @@ export class PlayerRepository {
       delete insertPayload.enable_gym;
       delete insertPayload.last_sleep_started_at;
       delete insertPayload.rolling_sleep_minutes;
+      delete insertPayload.grace_coins;
       const retry = await supabase
         .from("profiles")
         .insert(insertPayload)
@@ -928,7 +932,8 @@ export class PlayerRepository {
 
   /**
    * Automatically secures and advances the hunter's streak for today if they completed
-   * their daily directive qualification (e.g. 1 main quest + 1 side quest, or 2+ directives).
+   * their daily directive qualification (Task 1 Main Directive + at least 1 other challenge:
+   * Water >= 3000ml, Steps >= 6000, or Side Quest).
    * Does NOT consume or claim the daily mystery crate, leaving the S-Rank crate available.
    */
   static async autoSecureStreakIfQualified(
@@ -936,40 +941,94 @@ export class PlayerRepository {
     todayDateStr?: string
   ): Promise<{ streakSecured: boolean; currentStreak: number }> {
     const supabase = await createClient();
-    const today = todayDateStr || new Date().toISOString().split("T")[0];
+    const ctx = await resolveServerLocalContext();
+    const today = todayDateStr || ctx.todayStr;
 
     const profile = await this.getProfile(userId);
     if (!profile) return { streakSecured: false, currentStreak: 0 };
 
-    // If streak is already marked for today, no need to duplicate write
+    // If streak is already marked for today, return cleanly
     if (profile.last_streak_date === today) {
       return { streakSecured: true, currentStreak: profile.current_streak || 1 };
     }
 
-    // Fetch user's completed quests for today
-    const { data: userQuests } = await supabase
-      .from("quests")
-      .select("id, title, classification, category, priority, status, completed_at, last_completed_date")
-      .eq("user_id", userId);
+    // Fetch all 4 challenge domains in parallel for accurate universal evaluation
+    const [questsRes, workoutsRes, hydrationRes, activityRes] = await Promise.all([
+      supabase
+        .from("quests")
+        .select("id, title, classification, category, priority, recurrence, status, completed_at, last_completed_date")
+        .eq("user_id", userId),
+      supabase
+        .from("workout_sessions")
+        .select("id, title, split_day, notes, status, completed_at")
+        .eq("user_id", userId)
+        .eq("status", "completed")
+        .gte("completed_at", ctx.startUtcIso)
+        .lte("completed_at", ctx.endUtcIso),
+      supabase
+        .from("hydration_logs")
+        .select("amount_ml")
+        .eq("user_id", userId)
+        .eq("log_date", today),
+      supabase
+        .from("activity_logs")
+        .select("steps")
+        .eq("user_id", userId)
+        .eq("log_date", today)
+        .maybeSingle(),
+    ]);
 
-    const completedToday = (userQuests || []).filter((q: any) => {
+    const completedTodayQuests = (questsRes.data || []).filter((q: any) => {
       if (q.status !== "completed") return false;
-      const doneDate = q.last_completed_date || (q.completed_at ? q.completed_at.split("T")[0] : null);
+      const doneDate =
+        q.last_completed_date ||
+        extractLocalDateFromTimestamp(q.completed_at, ctx.timeZone);
       return doneDate === today;
     });
 
-    const mainDomain = profile.active_main_quest || (profile.enable_gym ? "fitness" : "career");
-    const hasMainQuestCompleted = completedToday.some((q: any) =>
-      q.category === mainDomain ||
-      q.recurrence === "daily" ||
-      q.priority === "urgent" ||
-      q.priority === "high" ||
-      q.title.toLowerCase().includes("main")
-    );
+    const isFullSplitSession = (s: any) =>
+      !s.title?.toLowerCase().startsWith("solo trial") &&
+      !s.notes?.includes("[SOLO_TRIAL]") &&
+      !s.notes?.includes("[SINGLE_EXERCISE]");
 
-    // Rule: Qualified if 1 main quest completed AND at least 1 other quest (side quest) completed (total >= 2)
-    // OR if user completed any 2+ directives today
-    const isQualified = (hasMainQuestCompleted && completedToday.length >= 2) || completedToday.length >= 2;
+    const hasPushupQuestDone = completedTodayQuests.some((q: any) => {
+      const t = (q.title || "").toLowerCase();
+      return t.includes("pushup") || t.includes("push-up") || t.includes("push up");
+    });
+
+    const hasWorkoutDoneToday =
+      hasPushupQuestDone ||
+      (workoutsRes.data || []).some((w: any) => w.split_day === ctx.dayName && isFullSplitSession(w));
+
+    const isRestDay = ctx.dayName === "Sunday";
+    const isGymEnabled = profile.enable_gym !== undefined ? profile.enable_gym : (profile.active_main_quest === "fitness");
+    const mainDomain = profile.active_main_quest || (isGymEnabled ? "fitness" : "career");
+    const isFitnessDomain = mainDomain === "fitness";
+
+    // Task 1: Main Directive
+    const task1Done = isFitnessDomain
+      ? (hasWorkoutDoneToday || isRestDay)
+      : completedTodayQuests.some(
+          (q: any) =>
+            q.category === mainDomain ||
+            q.classification === "permanent" ||
+            q.priority === "urgent"
+        );
+
+    // Task 2: Hydration >= 3000ml
+    const totalWaterMl = (hydrationRes.data || []).reduce((acc: number, row: any) => acc + (Number(row.amount_ml) || 0), 0);
+    const task2Done = totalWaterMl >= 3000;
+
+    // Task 3: Steps >= 6000
+    const totalSteps = Number(activityRes.data?.steps || 0);
+    const task3Done = totalSteps >= 6000;
+
+    // Task 4: Tactical Side Quest(s)
+    const task4Done = isFitnessDomain
+      ? completedTodayQuests.length >= 1
+      : completedTodayQuests.length >= 2;
+
+    const isQualified = task1Done && (task2Done || task3Done || task4Done);
 
     if (!isQualified) {
       return { streakSecured: false, currentStreak: profile.current_streak || 0 };
@@ -1010,33 +1069,27 @@ export class PlayerRepository {
     message: string;
   }> {
     const supabase = await createClient();
-    const today = new Date().toISOString().split("T")[0];
+    const { todayStr: today } = await resolveServerLocalContext();
 
     // 1. Fetch current profile
     const profile = await this.getProfile(userId);
     if (!profile) throw new Error("Profile not found");
 
+    if (profile.last_mystery_box_claimed_date === today) {
+      throw new Error("Daily S-Rank Blessed Box has already been claimed today.");
+    }
+
     // 2. Compute dynamic streak harvest
     const harvest = calculateDailyCrateHarvest(profile, today);
 
-    // 3. Grant scaled XP + Discipline/Mentality stat yield
-    await this.grantXpAndAttributes({
-      userId,
-      xpDelta: harvest.totalXpAwarded,
-      attrDeltas: { discipline: 0.15, mentality: 0.15 },
-      sourceType: "daily_system_mystery_box",
-      notes: `${harvest.logMessage} (XP Multiplier: ${harvest.multiplierLabel})`,
-    });
-
-    // 4. Update profiles with new streak, Grace Coins, and bonus unallocated stat points
+    // 3. Atomically claim crate date FIRST to prevent double-tap duplicate coins/XP
     const existingSession = (profile.active_session_state as any) || {};
     const currentGraceCoins = profile.grace_coins ?? existingSession.grace_coins ?? 0;
-    // Daily challenge completion: +1 Grace Coin. Full weekly streak milestone (4/4 completed full week): +3 Grace Coins
     const isFullWeeklyMilestone = harvest.isMilestone || (harvest.newStreak > 0 && harvest.newStreak % 7 === 0);
     const coinsEarned = 1 + (isFullWeeklyMilestone ? 3 : 0);
     const newGraceCoins = currentGraceCoins + coinsEarned;
 
-    const updatePayload: Record<string, any> = {
+    const claimLockPayload: Record<string, any> = {
       last_mystery_box_claimed_date: today,
       last_streak_date: today,
       current_streak: harvest.newStreak,
@@ -1050,24 +1103,52 @@ export class PlayerRepository {
     };
 
     if (harvest.bonusStatPoints > 0) {
-      updatePayload.unallocated_stat_points = (profile.unallocated_stat_points || 0) + harvest.bonusStatPoints;
+      claimLockPayload.unallocated_stat_points = (profile.unallocated_stat_points || 0) + harvest.bonusStatPoints;
     }
 
-    const { error } = await supabase
+    let claimQuery = supabase
       .from("profiles")
-      .update(updatePayload)
+      .update(claimLockPayload)
       .eq("id", userId);
 
+    if (profile.last_mystery_box_claimed_date) {
+      claimQuery = claimQuery.neq("last_mystery_box_claimed_date", today);
+    } else {
+      claimQuery = claimQuery.is("last_mystery_box_claimed_date", null);
+    }
+
+    const { data: claimedRow, error } = await claimQuery.select("id").maybeSingle();
+
     if (error) {
-      delete updatePayload.grace_coins;
-      const { error: retryErr } = await supabase
+      delete claimLockPayload.grace_coins;
+      let retryQuery = supabase
         .from("profiles")
-        .update(updatePayload)
+        .update(claimLockPayload)
         .eq("id", userId);
+      if (profile.last_mystery_box_claimed_date) {
+        retryQuery = retryQuery.neq("last_mystery_box_claimed_date", today);
+      } else {
+        retryQuery = retryQuery.is("last_mystery_box_claimed_date", null);
+      }
+      const { data: retryData, error: retryErr } = await retryQuery.select("id").maybeSingle();
       if (retryErr) {
         throw new Error(`Failed to claim mystery crate: ${retryErr.message}`);
       }
+      if (!retryData) {
+        throw new Error("Daily S-Rank Blessed Box has already been claimed today.");
+      }
+    } else if (!claimedRow) {
+      throw new Error("Daily S-Rank Blessed Box has already been claimed today.");
     }
+
+    // 4. Grant scaled XP + Discipline/Mentality stat yield AFTER lock is secured
+    await this.grantXpAndAttributes({
+      userId,
+      xpDelta: harvest.totalXpAwarded,
+      attrDeltas: { discipline: 0.15, mentality: 0.15 },
+      sourceType: "daily_system_mystery_box",
+      notes: `${harvest.logMessage} (XP Multiplier: ${harvest.multiplierLabel})`,
+    });
 
     return {
       success: true,
@@ -1119,30 +1200,42 @@ export class PlayerRepository {
   static async saveActiveSession(userId: string, sessionState: any): Promise<void> {
     const supabase = await createClient();
     const profile = await this.getProfile(userId);
+    const prev = ((profile?.active_session_state as any) || {});
+
+    const nextState: Record<string, any> = {
+      ...(prev.grace_coins !== undefined ? { grace_coins: prev.grace_coins } : {}),
+      ...(prev.last_sleep_completed_at ? { last_sleep_completed_at: prev.last_sleep_completed_at } : {}),
+      ...(prev.last_sleep_started_at ? { last_sleep_started_at: prev.last_sleep_started_at } : {}),
+      ...(prev.rolling_sleep_minutes !== undefined ? { rolling_sleep_minutes: prev.rolling_sleep_minutes } : {}),
+      ...(prev.sleep_deprived_expires_at ? { sleep_deprived_expires_at: prev.sleep_deprived_expires_at } : {}),
+      ...(prev.poison_expires_at ? { poison_expires_at: prev.poison_expires_at } : {}),
+      ...(prev.last_inactivity_wipe_streak_date ? { last_inactivity_wipe_streak_date: prev.last_inactivity_wipe_streak_date } : {}),
+      ...(prev.last_circadian_drain_at ? { last_circadian_drain_at: prev.last_circadian_drain_at } : {}),
+      ...sessionState,
+    };
 
     const isSleep =
-      sessionState?.category === "sleep" ||
-      sessionState?.session_id === "system-compulsory-sleep-stasis" ||
-      sessionState?.type === "sleep";
+      nextState?.category === "sleep" ||
+      nextState?.session_id === "system-compulsory-sleep-stasis" ||
+      nextState?.type === "sleep";
 
     if (isSleep) {
-      sessionState.is_sleeping = true;
-      sessionState.sleep_started_at = sessionState.started_at || new Date().toISOString();
+      nextState.is_sleeping = true;
+      nextState.sleep_started_at = nextState.started_at || new Date().toISOString();
 
       // Calculate and freeze current awake hours at the exact moment sleep starts
-      const existingSessionState = (profile?.active_session_state as any) || {};
       const anchor =
         profile?.last_sleep_completed_at ||
-        existingSessionState.last_sleep_completed_at ||
+        prev.last_sleep_completed_at ||
         profile?.created_at;
       const awakeMs = anchor ? Math.max(0, Date.now() - new Date(anchor).getTime()) : 0;
-      sessionState.frozen_awake_hours = Number((awakeMs / (1000 * 3600)).toFixed(2));
+      nextState.frozen_awake_hours = Number((awakeMs / (1000 * 3600)).toFixed(2));
     }
 
     await supabase
       .from("profiles")
       .update({
-        active_session_state: sessionState,
+        active_session_state: nextState,
         updated_at: new Date().toISOString(),
       })
       .eq("id", userId);
@@ -1158,13 +1251,16 @@ export class PlayerRepository {
     const profile = await this.getProfile(userId);
     const sessionState = ((profile?.active_session_state as any) || {});
 
-    // Preserve persistent circadian telemetry keys while clearing active runtime keys
+    // Preserve persistent circadian, poison, inactivity & Grace Coin telemetry while clearing active runtime keys
     const preservedState: Record<string, any> = {};
+    if (sessionState.grace_coins !== undefined) preservedState.grace_coins = sessionState.grace_coins;
     if (sessionState.last_sleep_completed_at) preservedState.last_sleep_completed_at = sessionState.last_sleep_completed_at;
     if (sessionState.last_sleep_started_at) preservedState.last_sleep_started_at = sessionState.last_sleep_started_at;
     if (sessionState.rolling_sleep_minutes !== undefined) preservedState.rolling_sleep_minutes = sessionState.rolling_sleep_minutes;
     if (sessionState.sleep_deprived_expires_at) preservedState.sleep_deprived_expires_at = sessionState.sleep_deprived_expires_at;
     if (sessionState.poison_expires_at) preservedState.poison_expires_at = sessionState.poison_expires_at;
+    if (sessionState.last_inactivity_wipe_streak_date) preservedState.last_inactivity_wipe_streak_date = sessionState.last_inactivity_wipe_streak_date;
+    if (sessionState.last_circadian_drain_at) preservedState.last_circadian_drain_at = sessionState.last_circadian_drain_at;
 
     await supabase
       .from("profiles")

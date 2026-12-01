@@ -1,5 +1,6 @@
 import { AttributeType, HunterRank, QuestCategory, QuestClassification } from "@/types";
 import { calculateFairQuestXp, calculateFairStatYield } from "./rpg";
+import { getLocalDateStr } from "@/lib/date";
 
 export interface ParsedQuestResult {
   title: string;
@@ -26,7 +27,7 @@ export function parseQuestFromNaturalLanguage(input: string): ParsedQuestResult 
   const text = input.trim();
   const lower = text.toLowerCase();
   const now = new Date();
-  const todayStr = now.toISOString().split("T")[0];
+  const todayStr = getLocalDateStr(now);
 
   // 1. Duration extraction (e.g. "30 mins", "1 hour", "45m", "1.5 hours", "20 minutes")
   let durationMinutes = 30; // default
@@ -59,7 +60,7 @@ export function parseQuestFromNaturalLanguage(input: string): ParsedQuestResult 
   if (lower.includes("tomorrow")) {
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
-    const tomorrowIso = tomorrow.toISOString().split("T")[0];
+    const tomorrowIso = getLocalDateStr(tomorrow);
     startDate = tomorrowIso;
     deadline = `${tomorrowIso}T${timeStr}:00`;
     isOneOff = true;
@@ -76,7 +77,7 @@ export function parseQuestFromNaturalLanguage(input: string): ParsedQuestResult 
         targetDate.setMonth(targetDate.getMonth() + 1);
       }
       targetDate.setDate(targetDay);
-      const targetIso = targetDate.toISOString().split("T")[0];
+      const targetIso = getLocalDateStr(targetDate);
       startDate = targetIso;
       deadline = `${targetIso}T${timeStr}:00`;
       isOneOff = true;

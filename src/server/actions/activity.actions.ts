@@ -79,6 +79,11 @@ export async function logDailyActivityAction(params: {
       sourceId: activity.id,
       notes: `Hit step goal: ${params.steps.toLocaleString()} steps logged`,
     });
+    try {
+      await PlayerRepository.autoSecureStreakIfQualified(user.id, params.log_date);
+    } catch {
+      // non-fatal
+    }
   }
 
   revalidatePath("/");

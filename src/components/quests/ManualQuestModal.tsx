@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { createQuestAction } from "@/server/actions/quest.actions";
 import { triggerHaptic } from "@/lib/utils";
+import { getLocalDateStr } from "@/lib/date";
 import { calculateFairQuestXp, calculateFairStatYield } from "@/lib/calculations/rpg";
 import { Plus, Minus, X, Shield, Clock, Calendar, Sparkles, AlertCircle, HelpCircle } from "lucide-react";
 import { QuestCategory, QuestClassification, HunterRank, AttributeType } from "@/types";
@@ -33,7 +34,7 @@ const DAYS_OF_WEEK = [
 ];
 
 export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
-  const todayStr = new Date().toISOString().split("T")[0];
+  const todayStr = getLocalDateStr();
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -65,6 +66,7 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
   ]);
   const [isFun, setIsFun] = useState(false);
   const [showMobileMeditationInfo, setShowMobileMeditationInfo] = useState(false);
+  const [durationError, setDurationError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   if (!isOpen) return null;
@@ -112,7 +114,7 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
       const diff = 6 - day; // Next Saturday
       d.setDate(d.getDate() + (diff <= 0 ? diff + 7 : diff));
     }
-    const iso = d.toISOString().split("T")[0];
+    const iso = getLocalDateStr(d);
     setStartDate(iso);
     setDeadlineDate(iso);
     setHasDeadline(true);
@@ -137,21 +139,28 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
       if (!isNaN(sh) && !isNaN(sm) && !isNaN(eh) && !isNaN(em)) {
         let diff = eh * 60 + em - (sh * 60 + sm);
         if (diff <= 0) diff += 24 * 60; // Handle cross-midnight overnight windows
-        const clamped = Math.max(5, Math.min(1440, diff));
-        setDurationMinutes(clamped);
+        setDurationMinutes(diff);
+        setDurationError(null);
       }
     } catch {
       // ignore
     }
   };
 
-  const numDuration = Math.max(5, Math.min(1440, Number(durationMinutes) || 45));
-  const calculatedRewards = calculateFairStatYield(numDuration, difficulty, selectedAttributes);
-  const calculatedXp = calculateFairQuestXp(numDuration, difficulty, priority);
+  const parsedDuration = Number(durationMinutes);
+  const isDurationValid = Number.isFinite(parsedDuration) && parsedDuration > 0;
+  const numDuration = isDurationValid ? Math.max(1, Math.round(parsedDuration)) : 0;
+  const calculatedRewards = calculateFairStatYield(Math.max(1, numDuration), difficulty, selectedAttributes);
+  const calculatedXp = calculateFairQuestXp(Math.max(1, numDuration), difficulty, priority);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
+    if (!isDurationValid || numDuration <= 0) {
+      setDurationError("Duration must be greater than 0 minutes.");
+      return;
+    }
+    setDurationError(null);
 
     triggerHaptic("heavy");
     setLoading(true);
@@ -619,40 +628,65 @@ export function ManualQuestModal({ isOpen, onClose }: ManualQuestModalProps) {
                   </span>
                 </div>
               ) : (
-                <div className="flex items-center bg-slate-950 border border-slate-700 rounded-xl p-0.5 focus-within:border-cyan-400">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      triggerHaptic("light");
-                      setDurationMinutes((prev) => Math.max(5, (Number(prev) || 45) - 5));
-                    }}
-                    className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white transition shrink-0"
+                <div className="space-y-1">
+                  <div
+                    className={`flex items-center bg-slate-950 border rounded-xl p-0.5 focus-within:border-cyan-400 ${
+                      durationError || (!isDurationValid && String(durationMinutes) !== "")
+                        ? "border-rose-500/80"
+                        : "border-slate-700"
+                    }`}
                   >
-                    <Minus className="w-3.5 h-3.5" />
-                  </button>
-                  <input
-                    type="number"
-                    min={5}
-                    max={1440}
-                    step={5}
-                    value={durationMinutes}
-                    onChange={(e) => setDurationMinutes(e.target.value)}
-                    onBlur={() => {
-                      const val = Math.min(1440, Math.max(5, Number(durationMinutes) || 45));
-                      setDurationMinutes(val);
-                    }}
-                    className="w-full text-center bg-transparent py-1 text-xs font-mono font-bold text-white focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      triggerHaptic("light");
-                      setDurationMinutes((prev) => Math.min(1440, (Number(prev) || 45) + 5));
-                    }}
-                    className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white transition shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic("light");
+                        setDurationError(null);
+                        setDurationMinutes((prev) => {
+                          const cur = Number(prev);
+                          if (!Number.isFinite(cur) || cur <= 1) return 1;
+                          return cur > 5 ? cur - 5 : Math.max(1, cur - 1);
+                        });
+                      }}
+                      className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white transition shrink-0"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <input
+                      type="number"
+                      value={durationMinutes}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setDurationMinutes(raw);
+                        const parsed = Number(raw);
+                        if (raw === "" || (Number.isFinite(parsed) && parsed > 0)) {
+                          setDurationError(null);
+                        } else {
+                          setDurationError("Must be > 0");
+                        }
+                      }}
+                      className="w-full text-center bg-transparent py-1 text-xs font-mono font-bold text-white focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic("light");
+                        setDurationError(null);
+                        setDurationMinutes((prev) => {
+                          const cur = Number(prev);
+                          if (!Number.isFinite(cur) || cur < 1) return 1;
+                          return cur + 5;
+                        });
+                      }}
+                      className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white transition shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  {durationError && (
+                    <span className="text-[10px] font-mono text-rose-400 block">
+                      {durationError}
+                    </span>
+                  )}
                 </div>
               )}
             </div>

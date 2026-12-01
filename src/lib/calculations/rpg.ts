@@ -2,12 +2,12 @@ import { AttributeType, HunterRank, QuestCategory } from "@/types";
 
 /**
  * Calculates XP required for next level using quadratic calibrated RPG growth curve:
- * Base: Level 1 requires 500 XP.
- * XP(L) = 500 + 25 * (L^2 - 1)
+ * Base: Level 1 requires 600 XP, Level 2: 720 XP, Level 3: 920 XP.
+ * XP(L) = 600 + 40 * (L^2 - 1)
  */
 export function calculateXpForNextLevel(level: number): number {
   const l = Math.max(1, level);
-  return Math.max(500, 500 + 25 * (l * l - 1));
+  return Math.max(600, 600 + 40 * (l * l - 1));
 }
 
 /**
@@ -147,41 +147,48 @@ export function calculateFairStatYield(
 
 /**
  * Computes fair quest XP reward based on duration, difficulty, and priority.
+ * Uses tiered diminishing returns for long sessions (e.g. 8h+ shifts) and a balanced
+ * single-session cap so a single quest rewards strong progression without skipping multiple tiers.
  */
 export function calculateFairQuestXp(
   durationMinutes: number,
   difficulty: HunterRank,
   priority: "low" | "medium" | "high" | "urgent"
 ): number {
-  const baseRate = 1.2; // 1.2 XP per minute
-  let xp = durationMinutes * baseRate;
+  const mins = Math.max(1, durationMinutes);
+  // Tiered diminishing returns:
+  // First 60 min: 1.2 XP/min | 60-180 min: 0.65 XP/min | 180+ min: 0.25 XP/min
+  const tier1 = Math.min(60, mins) * 1.2;
+  const tier2 = Math.max(0, Math.min(180, mins) - 60) * 0.65;
+  const tier3 = Math.max(0, mins - 180) * 0.25;
+  let xp = tier1 + tier2 + tier3;
 
   const difficultyBonus: Record<HunterRank, number> = {
     Recruit: 1.0,
-    Initiate: 1.15,
-    Warrior: 1.25,
-    Vanguard: 1.4,
-    Knight: 1.5,
-    Gladiator: 1.6,
-    Warlord: 1.7,
-    Juggernaut: 1.8,
-    Sovereign: 1.9,
-    Ascendant: 2.0,
-    Spartan: 2.2,
-    Elite: 2.2,
+    Initiate: 1.08,
+    Warrior: 1.15,
+    Vanguard: 1.25,
+    Knight: 1.32,
+    Gladiator: 1.4,
+    Warlord: 1.48,
+    Juggernaut: 1.55,
+    Sovereign: 1.62,
+    Ascendant: 1.7,
+    Spartan: 1.8,
+    Elite: 1.8,
   };
 
   const priorityBonus: Record<string, number> = {
     low: 0.9,
     medium: 1.0,
-    high: 1.2,
-    urgent: 1.35,
+    high: 1.15,
+    urgent: 1.25,
   };
 
   xp *= difficultyBonus[difficulty] || 1.0;
   xp *= priorityBonus[priority] || 1.0;
 
-  return Math.max(10, Math.round(xp));
+  return Math.min(450, Math.max(10, Math.round(xp)));
 }
 
 /**

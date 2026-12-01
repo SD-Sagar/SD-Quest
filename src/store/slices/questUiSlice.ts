@@ -1,5 +1,6 @@
 import { createSlice, PayloadAction } from "@reduxjs/toolkit";
 import { Quest } from "@/types";
+import { getLocalDateStr } from "@/lib/date";
 
 export interface ActiveQuestUiState {
   isActive: boolean;
@@ -93,7 +94,7 @@ export const questUiSlice = createSlice({
             title: data.title,
             classification: "scheduled",
             category: data.category || "career",
-            start_date: new Date().toISOString().split("T")[0],
+            start_date: getLocalDateStr(),
             recurrence: "none",
             recurrence_days: [],
             estimated_duration_minutes: data.target_minutes || 60,

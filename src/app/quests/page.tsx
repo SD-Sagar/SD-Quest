@@ -1,5 +1,4 @@
 import { createClient } from "@/lib/supabase/server";
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { QuestRepository } from "@/server/repositories/quest.repository";
 import { WorkoutRepository } from "@/server/repositories/workout.repository";
@@ -8,6 +7,8 @@ import { DesktopNavbar } from "@/components/layout/DesktopNavbar";
 import { BottomNav } from "@/components/layout/BottomNav";
 import { QuestsPageClient } from "./QuestsPageClient";
 import { DayOfWeek } from "@/types";
+import { resolveServerLocalContext } from "@/lib/server-date";
+import { extractLocalDateFromTimestamp } from "@/lib/date";
 
 export const dynamic = "force-dynamic";
 
@@ -29,44 +30,7 @@ export default async function QuestsPage() {
 
   if (!user) redirect("/login");
 
-  const cookieStore = await cookies();
-  const userDateCookie = cookieStore.get("user_date")?.value;
-  const userTzCookie = cookieStore.get("user_tz")?.value;
-
-  const daysMap: DayOfWeek[] = [
-    "Sunday",
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-  ];
-
-  let todayDateStr: string;
-  let dayName: DayOfWeek;
-
-  if (userDateCookie && /^\d{4}-\d{2}-\d{2}$/.test(userDateCookie)) {
-    todayDateStr = userDateCookie;
-    const [y, m, d] = userDateCookie.split("-").map(Number);
-    const localDate = new Date(y, m - 1, d);
-    dayName = daysMap[localDate.getDay()];
-  } else if (userTzCookie) {
-    try {
-      const now = new Date();
-      todayDateStr = new Intl.DateTimeFormat("en-CA", { timeZone: userTzCookie }).format(now);
-      const dayStr = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: userTzCookie }).format(now);
-      dayName = dayStr as DayOfWeek;
-    } catch {
-      const today = new Date();
-      todayDateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-      dayName = daysMap[today.getDay()];
-    }
-  } else {
-    const today = new Date();
-    todayDateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-    dayName = daysMap[today.getDay()];
-  }
+  const { todayStr: todayDateStr, dayName, timeZone } = await resolveServerLocalContext();
   const todaySplitInfo = SPLIT_INFO[dayName] || SPLIT_INFO.Monday;
 
   const [quests, todaysWorkouts, profile] = await Promise.all([
@@ -80,9 +44,18 @@ export default async function QuestsPage() {
     !s.notes?.includes("[SOLO_TRIAL]") &&
     !s.notes?.includes("[SINGLE_EXERCISE]");
 
+  const hasCompletedPushupQuest = quests.some((q) => {
+    if (q.status !== "completed") return false;
+    const doneDate = q.last_completed_date || extractLocalDateFromTimestamp(q.completed_at, timeZone);
+    if (doneDate !== todayDateStr) return false;
+    const t = q.title.toLowerCase();
+    return t.includes("pushup") || t.includes("push-up") || t.includes("push up");
+  });
+
   const isTodayWorkoutCompleted =
-    todaysWorkouts.length > 0 &&
-    todaysWorkouts.some((w) => w.split_day === dayName && isFullSplitSession(w));
+    hasCompletedPushupQuest ||
+    (todaysWorkouts.length > 0 &&
+      todaysWorkouts.some((w) => w.split_day === dayName && isFullSplitSession(w)));
   const todaySession = todaysWorkouts.find(
     (w) => w.split_day === dayName && isFullSplitSession(w)
   );

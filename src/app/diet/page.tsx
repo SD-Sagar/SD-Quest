@@ -7,6 +7,7 @@ import { WorkoutRepository } from "@/server/repositories/workout.repository";
 import { DesktopNavbar } from "@/components/layout/DesktopNavbar";
 import { BottomNav } from "@/components/layout/BottomNav";
 import { DailyFuelCard } from "@/components/nutrition/DailyFuelCard";
+import { resolveServerLocalContext } from "@/lib/server-date";
 
 export const dynamic = "force-dynamic";
 
@@ -18,8 +19,7 @@ export default async function DietPage() {
 
   if (!user) redirect("/login");
 
-  const today = new Date();
-  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const { todayStr } = await resolveServerLocalContext();
 
   const [profile, targets, foodCatalog, logs, activity, completedWorkouts, hiddenPresetIds] = await Promise.all([
     PlayerRepository.getProfile(user.id),

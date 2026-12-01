@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { BodyMeasurement, ProgressPhoto } from "@/types";
+import { resolveServerLocalContext } from "@/lib/server-date";
 
 export class BodyRepository {
   static async getMeasurements(userId: string, limit = 50): Promise<BodyMeasurement[]> {
@@ -20,11 +21,12 @@ export class BodyRepository {
 
   static async addMeasurement(userId: string, measurement: Omit<BodyMeasurement, "id" | "user_id" | "created_at">): Promise<BodyMeasurement> {
     const supabase = await createClient();
+    const { todayStr } = await resolveServerLocalContext();
     const { data, error } = await supabase
       .from("body_measurements")
       .insert({
         user_id: userId,
-        date: measurement.date || new Date().toISOString().split("T")[0],
+        date: measurement.date || todayStr,
         weight_kg: measurement.weight_kg,
         chest_cm: measurement.chest_cm || null,
         waist_cm: measurement.waist_cm || null,

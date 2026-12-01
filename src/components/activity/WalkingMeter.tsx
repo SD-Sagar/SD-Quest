@@ -4,6 +4,7 @@ import { useState, useEffect, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { logDailyActivityAction } from "@/server/actions/activity.actions";
 import { triggerHaptic } from "@/lib/utils";
+import { getLocalDateStr } from "@/lib/date";
 import { Footprints, Flame, Timer, Compass, Plus, Pencil, X, Check } from "lucide-react";
 import { ActivityLog } from "@/types";
 
@@ -47,6 +48,17 @@ export function WalkingMeter({
     setOptimisticSteps(activity?.steps || 0);
   }, [activity?.steps]);
 
+  useEffect(() => {
+    const handleDayRollover = () => {
+      setOptimisticSteps(0);
+      router.refresh();
+    };
+    window.addEventListener("dayRollover", handleDayRollover);
+    return () => window.removeEventListener("dayRollover", handleDayRollover);
+  }, [router]);
+
+  const effectiveDateStr = dateStr || getLocalDateStr();
+
   const currentSteps = optimisticSteps;
   const targetSteps = 6000;
   const percentage = Math.min(100, Math.round((currentSteps / targetSteps) * 100));
@@ -80,7 +92,7 @@ export function WalkingMeter({
 
     startTransition(async () => {
       await logDailyActivityAction({
-        log_date: dateStr,
+        log_date: effectiveDateStr,
         steps: newTotal,
         distance_km: newKinetics.distanceKm,
         walking_duration_minutes: newKinetics.durationMin,
@@ -105,7 +117,7 @@ export function WalkingMeter({
 
     startTransition(async () => {
       await logDailyActivityAction({
-        log_date: dateStr,
+        log_date: effectiveDateStr,
         steps: editNum,
         distance_km: newKinetics.distanceKm,
         walking_duration_minutes: newKinetics.durationMin,

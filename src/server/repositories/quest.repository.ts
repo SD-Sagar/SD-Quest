@@ -7,38 +7,22 @@ import {
   getFatigueStatus,
   determineTaskDomain,
 } from "@/lib/calculations/fatigue";
+import { extractLocalDateFromTimestamp } from "@/lib/date";
+import { resolveServerLocalContext } from "@/lib/server-date";
 
 export class QuestRepository {
   /**
-   * Resolves the hunter's local calendar date (YYYY-MM-DD) using cookies (user_date / user_tz)
-   * so that resets, day boundaries, and completions align strictly with local 11:59 PM / midnight.
+   * Resolves the hunter's local calendar date (YYYY-MM-DD) using timezone/date cookies
+   * so that resets, day boundaries, and completions align strictly with local midnight.
    */
   static async resolveLocalTodayStr(): Promise<string> {
-    try {
-      const { cookies } = await import("next/headers");
-      const cookieStore = await cookies();
-      const userDate = cookieStore.get("user_date")?.value;
-      if (userDate && /^\d{4}-\d{2}-\d{2}$/.test(userDate)) {
-        return userDate;
-      }
-      const userTz = cookieStore.get("user_tz")?.value;
-      if (userTz) {
-        return new Intl.DateTimeFormat("en-CA", {
-          timeZone: userTz,
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit",
-        }).format(new Date());
-      }
-    } catch {
-      // In non-request or background context, fallback to system/UTC date
-    }
-    return new Date().toISOString().split("T")[0];
+    const ctx = await resolveServerLocalContext();
+    return ctx.todayStr;
   }
 
   static async getQuests(userId: string): Promise<Quest[]> {
     const supabase = await createClient();
-    const todayStr = await this.resolveLocalTodayStr();
+    const { todayStr, timeZone } = await resolveServerLocalContext();
 
     // 1. Fetch active session state to protect mid-session transitions across 11:59 PM
     const { data: profileData } = await supabase
@@ -59,7 +43,7 @@ export class QuestRepository {
       throw new Error(`Failed to fetch quests: ${error.message}`);
     }
 
-    const resetQuestIds: string[] = [];
+    const resetQuests: { id: string; penalty_config?: any }[] = [];
 
     const mapped = (data || []).map((q: any) => {
       const questObj: any = { ...q };
@@ -69,7 +53,7 @@ export class QuestRepository {
 
       const lastDoneDate =
         questObj.last_completed_date ||
-        (questObj.completed_at ? questObj.completed_at.split("T")[0] : null);
+        extractLocalDateFromTimestamp(questObj.completed_at, timeZone);
 
       // Check if this quest is in an active session across the 11:59 PM boundary
       const isCurrentlyActiveInSession =
@@ -79,37 +63,34 @@ export class QuestRepository {
       if (isCurrentlyActiveInSession) {
         // SMART TRANSITION PROTECTION:
         // Do NOT reset, do NOT wipe duration, do NOT cancel active session across midnight!
-        // Preserve in_progress status and accumulated timer so the hunter can conclude smoothly.
         return questObj;
       }
 
-      // Check if quest should participate in daily reset:
-      // Includes: recurring quests, manual quests, or forged campaign directives from previous days
-      const isEligibleForDailyReset =
-        (questObj.recurrence && questObj.recurrence !== "none") ||
-        questObj.recurrence === "daily" ||
-        questObj.is_manual ||
-        (questObj.start_date && questObj.start_date < todayStr);
+      const isRecurring = Boolean(questObj.recurrence && questObj.recurrence !== "none");
 
-      if (isEligibleForDailyReset) {
+      if (isRecurring) {
         if (lastDoneDate && lastDoneDate < todayStr && questObj.status === "completed") {
           // Completed on an earlier day: reset to pending for today
           questObj.status = "pending";
           questObj.actual_duration_minutes = 0;
           if (questObj.penalty_config) {
-            delete questObj.penalty_config.accumulated_seconds;
-            delete questObj.penalty_config.last_paused_at;
+            const pc = { ...questObj.penalty_config };
+            delete pc.accumulated_seconds;
+            delete pc.last_paused_at;
+            questObj.penalty_config = pc;
           }
-          resetQuestIds.push(questObj.id);
+          resetQuests.push({ id: questObj.id, penalty_config: questObj.penalty_config });
         } else if (questObj.status === "pending" && questObj.actual_duration_minutes && questObj.actual_duration_minutes > 0) {
           // Stale partial time on a pending quest from yesterday: clean slate for today
           if (lastDoneDate && lastDoneDate < todayStr) {
             questObj.actual_duration_minutes = 0;
             if (questObj.penalty_config) {
-              delete questObj.penalty_config.accumulated_seconds;
-              delete questObj.penalty_config.last_paused_at;
+              const pc = { ...questObj.penalty_config };
+              delete pc.accumulated_seconds;
+              delete pc.last_paused_at;
+              questObj.penalty_config = pc;
             }
-            resetQuestIds.push(questObj.id);
+            resetQuests.push({ id: questObj.id, penalty_config: questObj.penalty_config });
           }
         }
       }
@@ -117,13 +98,21 @@ export class QuestRepository {
       return questObj;
     }) as Quest[];
 
-    // Asynchronously synchronize reset status in database
-    if (resetQuestIds.length > 0) {
-      supabase
-        .from("quests")
-        .update({ status: "pending", actual_duration_minutes: 0, updated_at: new Date().toISOString() })
-        .in("id", resetQuestIds)
-        .then();
+    // Synchronize reset status in database cleanly
+    if (resetQuests.length > 0) {
+      await Promise.all(
+        resetQuests.map((rq) =>
+          supabase
+            .from("quests")
+            .update({
+              status: "pending",
+              actual_duration_minutes: 0,
+              penalty_config: rq.penalty_config || {},
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", rq.id)
+        )
+      ).catch(() => {});
     }
 
     return mapped;
@@ -189,16 +178,16 @@ export class QuestRepository {
       throw new Error("Quest not found or does not belong to user");
     }
 
-    const todayStr = await this.resolveLocalTodayStr();
+    const { todayStr, timeZone } = await resolveServerLocalContext();
     const isRecurring = quest.recurrence && quest.recurrence !== "none";
     const lastDoneDate =
       quest.last_completed_date ||
-      (quest.completed_at ? quest.completed_at.split("T")[0] : null);
+      extractLocalDateFromTimestamp(quest.completed_at, timeZone);
 
-    if (isRecurring && lastDoneDate === todayStr && quest.status === "completed" && !options?.isRepeatSession) {
-      throw new Error("This recurring directive has already been completed today. Tap 'Unlock Repeat Session' to push your limits!");
-    } else if (!isRecurring && quest.status === "completed") {
-      throw new Error("Quest has already been completed");
+    if (quest.status === "completed" && lastDoneDate === todayStr && !options?.isRepeatSession) {
+      throw new Error("This directive has already been completed today. Tap 'Unlock Repeat' to push your limits!");
+    } else if (!isRecurring && quest.status === "completed" && !options?.isRepeatSession) {
+      throw new Error("Quest has already been completed. Tap 'Unlock Repeat' to push your limits!");
     }
 
     // Previous duration accumulated earlier today if partially done (in exact seconds)
@@ -212,7 +201,7 @@ export class QuestRepository {
     if (actualDurationSeconds !== undefined) {
       sessionSeconds = Math.max(1, Math.round(actualDurationSeconds));
     } else {
-      sessionSeconds = Math.max(60, Math.round(((quest.estimated_duration_minutes || 45) * 60) - previousSeconds));
+      sessionSeconds = Math.max(1, Math.round(((quest.estimated_duration_minutes || 45) * 60) - previousSeconds));
     }
 
     const totalSeconds = previousSeconds + sessionSeconds;
@@ -348,54 +337,72 @@ export class QuestRepository {
       );
     }
 
-    // 5. Update quest status & record completion date
-    const currentPenaltyConfig = (quest.penalty_config as any) || {};
+    // 5. Atomic idempotent update on quest (blocks double-tap race conditions!)
+    const currentPenaltyConfig = { ...((quest.penalty_config as any) || {}) };
+    delete currentPenaltyConfig.accumulated_seconds;
+    delete currentPenaltyConfig.last_paused_at;
+
+    const nowIso = new Date().toISOString();
     const updatePayload: Record<string, any> = {
       status: "completed",
-      completed_at: new Date().toISOString(),
+      completed_at: nowIso,
       last_completed_date: todayStr,
       actual_duration_minutes: totalMinutes,
       penalty_config: {
         ...currentPenaltyConfig,
         accumulated_seconds: totalSeconds,
       },
+      updated_at: nowIso,
     };
 
     let updatedQuest: any = null;
-    const { data: resData, error: updateError } = await supabase
+    let query = supabase
       .from("quests")
       .update(updatePayload)
       .eq("id", questId)
-      .select()
-      .single();
+      .eq("user_id", userId);
+
+    if (quest.updated_at) {
+      query = query.eq("updated_at", quest.updated_at);
+    }
+
+    const { data: resData, error: updateError } = await query.select().maybeSingle();
 
     if (updateError) {
       delete updatePayload.last_completed_date;
-      const retryRes = await supabase
+      let retryQuery = supabase
         .from("quests")
         .update(updatePayload)
         .eq("id", questId)
-        .select()
-        .single();
+        .eq("user_id", userId);
+      if (quest.updated_at) {
+        retryQuery = retryQuery.eq("updated_at", quest.updated_at);
+      }
+      const retryRes = await retryQuery.select().maybeSingle();
       if (retryRes.error) {
         throw new Error(`Failed to update quest status: ${retryRes.error.message}`);
       }
+      if (!retryRes.data) {
+        throw new Error("Quest completion is already being processed or already completed.");
+      }
       updatedQuest = retryRes.data;
+    } else if (!resData) {
+      throw new Error("Quest completion is already being processed or already completed.");
     } else {
       updatedQuest = resData;
     }
 
-    // 6. Update player fatigue levels & clear session if active
+    // 6. Update player fatigue levels & preserve persistent session telemetry while clearing timer state
     await supabase
       .from("profiles")
       .update({
         mental_fatigue: newMental,
         physical_fatigue: newPhysical,
-        last_fatigue_update_at: new Date().toISOString(),
-        active_session_state: null,
-        updated_at: new Date().toISOString(),
+        last_fatigue_update_at: nowIso,
+        updated_at: nowIso,
       })
       .eq("id", userId);
+    await PlayerRepository.clearActiveSession(userId);
 
     // 7. Atomically execute server-side XP & attribute rewards
     const repeatTag = options?.isRepeatSession
@@ -445,10 +452,10 @@ export class QuestRepository {
       throw new Error("Quest is already completed for today");
     }
 
-    const todayStr = await this.resolveLocalTodayStr();
+    const { todayStr, timeZone } = await resolveServerLocalContext();
     const lastDoneDate =
       quest.last_completed_date ||
-      (quest.completed_at ? quest.completed_at.split("T")[0] : null);
+      extractLocalDateFromTimestamp(quest.completed_at, timeZone);
 
     // If recurring quest and was active on an earlier day, reset previous duration
     const isContinuingToday =
@@ -564,17 +571,17 @@ export class QuestRepository {
         .eq("id", questId);
     }
 
-    // 5. Update player fatigue levels & clear active runtime session
+    // 5. Update player fatigue levels & clear active runtime session cleanly
     await supabase
       .from("profiles")
       .update({
         mental_fatigue: newMental,
         physical_fatigue: newPhysical,
         last_fatigue_update_at: new Date().toISOString(),
-        active_session_state: null,
         updated_at: new Date().toISOString(),
       })
       .eq("id", userId);
+    await PlayerRepository.clearActiveSession(userId);
 
     // 6. Record log entry in RPG ledger with exact seconds
     const formatSecs = (totalSecs: number) => {

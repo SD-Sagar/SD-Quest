@@ -3,6 +3,7 @@
 import { useState, useEffect, useTransition } from "react";
 import { BodyMeasurement } from "@/types";
 import { triggerHaptic } from "@/lib/utils";
+import { getLocalDateStr } from "@/lib/date";
 import { Scale, Ruler, Plus, Calendar, ChevronDown, ChevronUp, History, TrendingUp, TrendingDown, Minus } from "lucide-react";
 import { useRouter } from "next/navigation";
 
@@ -20,10 +21,10 @@ export function MeasurementTracker({
   const [isOpen, setIsOpen] = useState(false);
   const [isHistoryExpanded, setIsHistoryExpanded] = useState(false);
 
-  const [date, setDate] = useState("2026-11-15");
+  const [date, setDate] = useState(() => getLocalDateStr());
 
   useEffect(() => {
-    setDate(new Date().toISOString().split("T")[0]);
+    setDate(getLocalDateStr());
   }, []);
   const [weightKg, setWeightKg] = useState("70");
   const [chestCm, setChestCm] = useState("");

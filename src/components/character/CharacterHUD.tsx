@@ -48,6 +48,7 @@ export function CharacterHUD({
   onOpenSanctuaryModal,
 }: CharacterHUDProps) {
   const [isStatModalOpen, setIsStatModalOpen] = useState(false);
+  const [statModalTab, setStatModalTab] = useState<"stats" | "grace">("stats");
   const [isAttributesExpanded, setIsAttributesExpanded] = useState(false);
   const [selectedStatusDrawer, setSelectedStatusDrawer] = useState<any | null>(null);
   const age = calculateAge(profile.dob);
@@ -363,6 +364,7 @@ export function CharacterHUD({
                   type="button"
                   onClick={() => {
                     triggerHaptic("heavy");
+                    setStatModalTab("stats");
                     setIsStatModalOpen(true);
                   }}
                   className="px-2.5 py-0.5 rounded-lg bg-white hover:bg-slate-100 text-blue-600 border border-blue-400/50 text-[11px] font-mono font-black uppercase tracking-wider animate-pulse flex items-center gap-1.5 shadow-[0_0_15px_rgba(255,255,255,0.7)] transition"
@@ -373,13 +375,19 @@ export function CharacterHUD({
                 </button>
               )}
               {graceCoinsCount > 0 && (
-                <div
-                  title="Grace Coins: Shields +60m pure fun overtime without live XP drain"
-                  className="px-2 py-0.5 rounded-lg bg-amber-950/80 border border-amber-500/50 text-amber-300 text-[11px] font-mono font-bold flex items-center gap-1 shadow-[0_0_10px_rgba(245,158,11,0.25)]"
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic("medium");
+                    setStatModalTab("grace");
+                    setIsStatModalOpen(true);
+                  }}
+                  title="Grace Coins: Open Sanctuary Purification or shield +60m fun overtime"
+                  className="px-2 py-0.5 rounded-lg bg-amber-950/80 hover:bg-amber-900/80 border border-amber-500/50 text-amber-300 text-[11px] font-mono font-bold flex items-center gap-1 shadow-[0_0_10px_rgba(245,158,11,0.25)] transition"
                 >
                   <span className="text-xs">🪙</span>
                   <span>{graceCoinsCount} GRACE</span>
-                </div>
+                </button>
               )}
               {onOpenSanctuaryModal && (
                 <button
@@ -916,12 +924,13 @@ export function CharacterHUD({
         )}
       </div>
 
-      {/* Stat Allocation Modal */}
+      {/* Stat Allocation & Grace Coin Sanctuary Modal */}
       {isStatModalOpen && (
         <StatAllocationModal
           isOpen={isStatModalOpen}
           profile={profile}
           attributes={attributes}
+          initialTab={statModalTab}
           onClose={() => setIsStatModalOpen(false)}
         />
       )}

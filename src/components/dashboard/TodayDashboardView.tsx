@@ -30,6 +30,7 @@ import {
 } from "@/types";
 import { DailySystemQuestCard } from "@/components/dashboard/DailySystemQuestCard";
 import { getEffectiveStreakInfo } from "@/lib/calculations/streak";
+import { extractLocalDateFromTimestamp } from "@/lib/date";
 import {
   Droplets,
   Footprints,
@@ -101,10 +102,15 @@ export function TodayDashboardView({
   const todaySplitInfo = SPLIT_INFO[dayName] || SPLIT_INFO.Monday;
 
   // Reactive states for zero-refresh dynamic telemetry updates
+  const [liveTodayStr, setLiveTodayStr] = useState(todayDateStr);
   const [liveWorkouts, setLiveWorkouts] = useState(todaysWorkouts);
   const [liveHydrationTotal, setLiveHydrationTotal] = useState(
     hydrationLogs.reduce((acc, l) => acc + l.amount_ml, 0)
   );
+
+  useEffect(() => {
+    setLiveTodayStr(todayDateStr);
+  }, [todayDateStr]);
 
   useEffect(() => {
     setLiveWorkouts(todaysWorkouts);
@@ -128,7 +134,10 @@ export function TodayDashboardView({
       }
     };
 
-    const handleDayRollover = () => {
+    const handleDayRollover = (e: any) => {
+      if (e?.detail?.newDate) {
+        setLiveTodayStr(e.detail.newDate);
+      }
       setLiveHydrationTotal(0);
       setLiveWorkouts([]);
       router.refresh();
@@ -179,19 +188,19 @@ export function TodayDashboardView({
 
   const hydrationTarget = 3000;
   const stepsTarget = 6000;
-  const streakInfo = getEffectiveStreakInfo(profile, todayDateStr);
+  const streakInfo = getEffectiveStreakInfo(profile, liveTodayStr);
 
   const userMainDomain = profile.active_main_quest || (isGymEnabled ? "fitness" : "career");
 
   const isQuestDoneToday = (q: Quest) => {
     if (q.status !== "completed") return false;
-    const doneDate = q.last_completed_date || (q.completed_at ? q.completed_at.split("T")[0] : null);
-    return doneDate === todayDateStr;
+    const doneDate = q.last_completed_date || extractLocalDateFromTimestamp(q.completed_at);
+    return doneDate === liveTodayStr;
   };
 
   const todayCompletedQuests = useMemo(() => {
     return quests.filter(isQuestDoneToday);
-  }, [quests, todayDateStr]);
+  }, [quests, liveTodayStr]);
 
   const hasCompletedPushupQuest = todayCompletedQuests.some(
     (q) =>
@@ -209,12 +218,12 @@ export function TodayDashboardView({
   );
 
   const todayScheduledQuests = useMemo(() => {
-    const dayOfWeek = new Date().getDay();
+    const dayOfWeek = new Date(liveTodayStr + "T12:00:00").getDay();
     return quests.filter((q) => {
       if (!q.recurrence || q.recurrence === "none") {
-        const isDueToday = Boolean(q.deadline?.startsWith(todayDateStr));
-        const isStartToday = q.start_date === todayDateStr;
-        const isCurrentCampaign = Boolean(q.start_date && q.start_date <= todayDateStr && (!q.deadline || q.deadline >= todayDateStr));
+        const isDueToday = Boolean(q.deadline?.startsWith(liveTodayStr));
+        const isStartToday = q.start_date === liveTodayStr;
+        const isCurrentCampaign = Boolean(q.start_date && q.start_date <= liveTodayStr && (!q.deadline || q.deadline >= liveTodayStr));
         const isUndated = !q.deadline && !q.start_date;
         return isDueToday || isStartToday || isCurrentCampaign || isUndated;
       }
@@ -225,26 +234,27 @@ export function TodayDashboardView({
           return q.recurrence_days.includes(dayOfWeek);
         }
         if (q.start_date) {
-          return new Date(q.start_date + "T00:00:00").getDay() === dayOfWeek;
+          return new Date(q.start_date + "T12:00:00").getDay() === dayOfWeek;
         }
         return false;
       }
       return true;
     });
-  }, [quests, todayDateStr]);
+  }, [quests, liveTodayStr]);
 
   const isMainGoalCompleted = useMemo(() => {
     if (userMainDomain === "career") {
-      return quests.some((q) => q.category === "career" && isQuestDoneToday(q));
+      return quests.some((q) => (q.category === "career" || q.classification === "permanent") && isQuestDoneToday(q));
     }
     if (userMainDomain === "education") {
-      return quests.some((q) => q.category === "education" && isQuestDoneToday(q));
+      return quests.some((q) => (q.category === "education" || q.classification === "permanent") && isQuestDoneToday(q));
     }
     if (userMainDomain === "finance") {
-      return quests.some((q) => q.category === "finance" && isQuestDoneToday(q));
+      return quests.some((q) => (q.category === "finance" || q.classification === "permanent") && isQuestDoneToday(q));
     }
-    return isTodayWorkoutCompleted || isSunday || quests.some((q) => (q.recurrence === "daily" || q.priority === "urgent" || q.priority === "high") && isQuestDoneToday(q));
-  }, [userMainDomain, quests, isTodayWorkoutCompleted, isSunday, todayDateStr]);
+    // For fitness domain, only actual workout splits, rest days, or explicit fitness/pushup main quests mark Physical Conditioning done
+    return isTodayWorkoutCompleted || isSunday;
+  }, [userMainDomain, quests, isTodayWorkoutCompleted, isSunday, liveTodayStr]);
 
   return (
     <div className="min-h-screen bg-[#05070c] text-slate-100 selection:bg-cyan-500 selection:text-black">
@@ -377,10 +387,10 @@ export function TodayDashboardView({
               {/* Collapsible Granular Meters (Opens on Demand, Zero Mobile Bloat) */}
               {showDetailedTelemetry && (
                 <div className="space-y-4 pt-3 border-t border-cyan-500/20 animate-in fade-in duration-200">
-                  <WaterMeter logs={hydrationLogs} targetMl={hydrationTarget} dateStr={todayDateStr} />
+                  <WaterMeter logs={hydrationLogs} targetMl={hydrationTarget} dateStr={liveTodayStr} />
                   <WalkingMeter
                     activity={activity}
-                    dateStr={todayDateStr}
+                    dateStr={liveTodayStr}
                     userWeightKg={profile.weight_kg}
                     userHeightCm={profile.height_cm}
                   />
@@ -431,7 +441,7 @@ export function TodayDashboardView({
               streakMultiplier={streakInfo.multiplierLabel}
               streakTier={streakInfo.tier}
               streakMessage={streakInfo.statusMessage}
-              initialCrateClaimed={profile.last_mystery_box_claimed_date === todayDateStr}
+              initialCrateClaimed={profile.last_mystery_box_claimed_date === liveTodayStr}
               enableGym={isGymEnabled}
               activeMainQuest={userMainDomain}
               isMainGoalCompleted={isMainGoalCompleted}
@@ -457,14 +467,14 @@ export function TodayDashboardView({
                 mainQuestSplit={
                   isGymEnabled
                     ? {
-                        dayName,
-                        title: todaySplitInfo.title,
-                        subtitle: todaySplitInfo.subtitle,
-                        isRest: isSunday,
-                        isCompleted: isTodayWorkoutCompleted,
-                        sessionData: todaySession,
-                        onEnterGym: handleNavigateToGym,
-                      }
+                      dayName,
+                      title: todaySplitInfo.title,
+                      subtitle: todaySplitInfo.subtitle,
+                      isRest: isSunday,
+                      isCompleted: isTodayWorkoutCompleted,
+                      sessionData: todaySession,
+                      onEnterGym: handleNavigateToGym,
+                    }
                     : undefined
                 }
               />

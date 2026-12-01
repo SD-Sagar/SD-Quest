@@ -2,6 +2,7 @@
 // Smart Dynamic Streak Engine with Lore-Accurate Sanctuary Protection & Reward Multipliers
 
 import { ConditionStatus } from "@/types";
+import { getLocalDateStr } from "@/lib/date";
 
 export interface StreakMultiplierInfo {
   multiplier: number;
@@ -72,7 +73,7 @@ export function getEffectiveStreakInfo(
   },
   todayStr?: string
 ): EffectiveStreakStatus {
-  const today = todayStr || new Date().toISOString().split("T")[0];
+  const today = todayStr || getLocalDateStr();
   const storedStreak = Math.max(0, profile.current_streak || 0);
   const longestStreak = Math.max(storedStreak, profile.longest_streak || 0);
   const lastDate = profile.last_streak_date;
@@ -184,7 +185,7 @@ export function calculateDailyCrateHarvest(
   },
   todayStr?: string
 ): DailyCrateHarvestResult {
-  const today = todayStr || new Date().toISOString().split("T")[0];
+  const today = todayStr || getLocalDateStr();
   const storedStreak = Math.max(0, profile.current_streak || 0);
   const longestStreak = Math.max(storedStreak, profile.longest_streak || 0);
   const lastDate = profile.last_streak_date;

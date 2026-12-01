@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { EquipmentInventory, WorkoutSession, WorkoutSetLog, ExerciseDefinition, TrainingSplitDay } from "@/types";
 import { getExerciseDumbbellMultiplier, calculateIntelligentWorkoutRewards } from "@/lib/calculations/gym";
 import { calculateSessionFatigueDelta, calculatePassiveFatigueDecay } from "@/lib/calculations/fatigue";
+import { resolveServerLocalContext } from "@/lib/server-date";
 import { PlayerRepository } from "./player.repository";
 
 export class WorkoutRepository {
@@ -155,14 +156,15 @@ export class WorkoutRepository {
 
   static async getTodaysCompletedWorkouts(userId: string): Promise<WorkoutSession[]> {
     const supabase = await createClient();
-    const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const { startUtcIso, endUtcIso } = await resolveServerLocalContext();
 
     const { data, error } = await supabase
       .from("workout_sessions")
       .select("*, workout_set_logs(*)")
       .eq("user_id", userId)
       .eq("status", "completed")
-      .gte("completed_at", twentyFourHoursAgo.toISOString())
+      .gte("completed_at", startUtcIso)
+      .lte("completed_at", endUtcIso)
       .order("completed_at", { ascending: false });
 
     if (error) {
@@ -391,9 +393,9 @@ export class WorkoutRepository {
     }
 
     // 5.6 Bi-directional bridge: Synchronize skipping completion to Quest Board
+    const { todayStr } = await resolveServerLocalContext();
     if ((params.skippingCompleted || 0) >= (params.skippingTarget || 100) && (params.skippingCompleted || 0) >= 100) {
       try {
-        const todayStr = new Date().toISOString().split("T")[0];
         // Find matching daily skipping quest
         const { data: skipQuests } = await supabase
           .from("quests")
@@ -418,8 +420,13 @@ export class WorkoutRepository {
       }
     }
 
-    // 6. Clear cross-device active session in Supabase
+    // 6. Clear cross-device active session in Supabase & auto-evaluate streak qualification
     await PlayerRepository.clearActiveSession(params.userId);
+    try {
+      await PlayerRepository.autoSecureStreakIfQualified(params.userId, todayStr);
+    } catch (streakErr) {
+      console.warn("Auto-streak evaluation non-fatal error after workout:", streakErr);
+    }
 
     return {
       session: {

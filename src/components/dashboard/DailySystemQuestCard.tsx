@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { triggerHaptic } from "@/lib/utils";
 import { playLevelUpSound } from "@/lib/audio/soundEffects";
 import { claimDailyMysteryBoxAction } from "@/server/actions/player.actions";
@@ -57,7 +58,9 @@ export function DailySystemQuestCard({
   isMainGoalCompleted,
   hunterLevel = 1,
 }: DailySystemQuestCardProps) {
+  const router = useRouter();
   const [crateClaimed, setCrateClaimed] = useState(initialCrateClaimed);
+  const [isClaimingCrate, setIsClaimingCrate] = useState(false);
   const [isPushupModalOpen, setIsPushupModalOpen] = useState(false);
   const targetPushups = getEmergencyPushupTarget(hunterLevel);
   const [currentStreakDisplay, setCurrentStreakDisplay] = useState(streakDays);
@@ -66,6 +69,7 @@ export function DailySystemQuestCard({
     multiplierLabel?: string;
     newStreak?: number;
     bonusStatPoints?: number;
+    graceCoinsAwarded?: number;
     isMilestone?: boolean;
     message?: string;
   } | null>(null);
@@ -125,16 +129,18 @@ export function DailySystemQuestCard({
   }
 
   // Fallback streak multiplier if not explicitly passed
+  const effectiveDisplayStreak = isStreakQualified ? Math.max(1, currentStreakDisplay) : currentStreakDisplay;
   let activeMultiplier = streakMultiplier;
   if (!activeMultiplier) {
-    if (currentStreakDisplay >= 14) activeMultiplier = "1.50x";
-    else if (currentStreakDisplay >= 7) activeMultiplier = "1.25x";
-    else if (currentStreakDisplay >= 3) activeMultiplier = "1.10x";
+    if (effectiveDisplayStreak >= 14) activeMultiplier = "1.50x";
+    else if (effectiveDisplayStreak >= 7) activeMultiplier = "1.25x";
+    else if (effectiveDisplayStreak >= 3) activeMultiplier = "1.10x";
     else activeMultiplier = "1.00x";
   }
 
   const handleClaimCrate = async () => {
-    if (!allCompleted || crateClaimed) return;
+    if (!allCompleted || crateClaimed || isClaimingCrate) return;
+    setIsClaimingCrate(true);
     triggerHaptic("heavy");
     playLevelUpSound();
     confetti({
@@ -152,15 +158,20 @@ export function DailySystemQuestCard({
           multiplierLabel: res.multiplierLabel,
           newStreak: res.newStreak,
           bonusStatPoints: res.bonusStatPoints,
+          graceCoinsAwarded: res.graceCoinsAwarded,
           isMilestone: res.isMilestone,
           message: res.message,
         });
         if (res.newStreak !== undefined) {
           setCurrentStreakDisplay(res.newStreak);
         }
+        router.refresh();
       }
     } catch (err) {
       console.error("Failed to claim crate in Supabase:", err);
+      setCrateClaimed(false);
+    } finally {
+      setIsClaimingCrate(false);
     }
   };
 
@@ -192,7 +203,7 @@ export function DailySystemQuestCard({
             ) : isStreakQualified ? (
               <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-white/10 border border-white/50 text-white flex items-center gap-1 font-hud shadow-[0_0_10px_rgba(255,255,255,0.2)]">
                 <Zap className="w-3 h-3 text-white fill-white" />
-                STREAK SECURED ({currentStreakDisplay}D)
+                STREAK SECURED ({effectiveDisplayStreak}D)
               </span>
             ) : (
               <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-500/40 text-cyan-300 flex items-center gap-1 font-hud">
@@ -354,11 +365,12 @@ export function DailySystemQuestCard({
         <div className="pt-2 relative z-10 animate-bounce">
           <button
             type="button"
+            disabled={isClaimingCrate}
             onClick={handleClaimCrate}
-            className="w-full solo-btn py-3"
+            className="w-full solo-btn py-3 disabled:opacity-50"
           >
             <Gift className="w-4 h-4 text-cyan-300" />
-            <span>[ SYSTEM REWARD: UNLOCK BLESSED RANDOM BOX ]</span>
+            <span>{isClaimingCrate ? "UNLOCKING CRATE..." : "[ SYSTEM REWARD: UNLOCK BLESSED RANDOM BOX ]"}</span>
           </button>
         </div>
       )}
@@ -367,7 +379,7 @@ export function DailySystemQuestCard({
       {!allCompleted && (streakStatus === "completed_today" || isStreakQualified) && !crateClaimed && (
         <div className="p-2.5 rounded-xl bg-cyan-950/30 border border-cyan-500/30 text-center relative z-10 flex items-center justify-center gap-1.5 text-[11px] font-mono font-bold text-cyan-300 uppercase tracking-wide">
           <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-          <span>DAY STREAK SECURED ({currentStreakDisplay}D) • COMPLETE ALL 4 FOR S-RANK CRATE</span>
+          <span>DAY STREAK SECURED ({effectiveDisplayStreak}D) • COMPLETE ALL 4 FOR S-RANK CRATE</span>
         </div>
       )}
 
@@ -383,6 +395,11 @@ export function DailySystemQuestCard({
                 <Zap className="w-4 h-4 text-cyan-400 fill-cyan-400" />
                 <span>+{claimRewardInfo.xpAwarded} XP AWARDED ({claimRewardInfo.multiplierLabel} STREAK BONUS)</span>
               </div>
+              {claimRewardInfo.graceCoinsAwarded ? (
+                <div className="text-xs font-bold text-amber-300 font-mono">
+                  🪙 +{claimRewardInfo.graceCoinsAwarded} GRACE COIN GRANTED
+                </div>
+              ) : null}
               {claimRewardInfo.bonusStatPoints ? (
                 <div className="text-xs font-bold text-amber-300 font-mono">
                   ★ 7-DAY MILESTONE PERK: +{claimRewardInfo.bonusStatPoints} STAT POINT GRANTED!

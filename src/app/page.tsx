@@ -1,5 +1,4 @@
 import { createClient } from "@/lib/supabase/server";
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { PlayerRepository } from "@/server/repositories/player.repository";
 import { WorkoutRepository } from "@/server/repositories/workout.repository";
@@ -8,7 +7,7 @@ import { HydrationRepository } from "@/server/repositories/hydration.repository"
 import { ActivityRepository } from "@/server/repositories/activity.repository";
 import { NutritionRepository } from "@/server/repositories/nutrition.repository";
 import { TodayDashboardView } from "@/components/dashboard/TodayDashboardView";
-import { DayOfWeek } from "@/types";
+import { resolveServerLocalContext } from "@/lib/server-date";
 
 export const dynamic = "force-dynamic";
 
@@ -22,10 +21,28 @@ export default async function HomePage() {
     redirect("/login");
   }
 
-  // 1. Fetch Profile
-  const profile = await PlayerRepository.getProfile(user.id);
+  // 1. Fetch Profile & Resolve Local Timezone Date
+  const { todayStr: todayDateStr, dayName } = await resolveServerLocalContext();
+  let profile = await PlayerRepository.getProfile(user.id);
   if (!profile) {
     redirect("/character-creation");
+  }
+
+  // Self-heal streak immediately if user already completed main + 1 other challenge today
+  if (profile.last_streak_date !== todayDateStr) {
+    try {
+      const check = await PlayerRepository.autoSecureStreakIfQualified(user.id, todayDateStr);
+      if (check.streakSecured) {
+        profile = {
+          ...profile,
+          last_streak_date: todayDateStr,
+          current_streak: check.currentStreak,
+          longest_streak: Math.max(profile.longest_streak || 0, check.currentStreak),
+        };
+      }
+    } catch {
+      // non-fatal
+    }
   }
 
   // 2. Fetch Attributes
@@ -52,47 +69,7 @@ export default async function HomePage() {
     };
   }
 
-  // 3. Compute current local date and day (respects user timezone & midnight rollover via cookie)
-  const cookieStore = await cookies();
-  const userDateCookie = cookieStore.get("user_date")?.value;
-  const userTzCookie = cookieStore.get("user_tz")?.value;
-
-  const daysMap: DayOfWeek[] = [
-    "Sunday",
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-  ];
-
-  let todayDateStr: string;
-  let dayName: DayOfWeek;
-
-  if (userDateCookie && /^\d{4}-\d{2}-\d{2}$/.test(userDateCookie)) {
-    todayDateStr = userDateCookie;
-    const [y, m, d] = userDateCookie.split("-").map(Number);
-    const localDate = new Date(y, m - 1, d);
-    dayName = daysMap[localDate.getDay()];
-  } else if (userTzCookie) {
-    try {
-      const now = new Date();
-      todayDateStr = new Intl.DateTimeFormat("en-CA", { timeZone: userTzCookie }).format(now);
-      const dayStr = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: userTzCookie }).format(now);
-      dayName = dayStr as DayOfWeek;
-    } catch {
-      const today = new Date();
-      todayDateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-      dayName = daysMap[today.getDay()];
-    }
-  } else {
-    const today = new Date();
-    todayDateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-    dayName = daysMap[today.getDay()];
-  }
-
-  // 4. Fetch User Data in parallel
+  // 3. Fetch User Data in parallel using resolved local todayDateStr
   const [
     equipment,
     exerciseCatalog,

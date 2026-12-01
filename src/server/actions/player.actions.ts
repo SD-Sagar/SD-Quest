@@ -131,6 +131,7 @@ export async function getActiveSessionAction() {
       current_profile_physical: profile?.physical_fatigue ?? 0,
       last_fatigue_update_at: profile?.last_fatigue_update_at || sessionState.last_fatigue_update_at,
       hunter_level: profile?.current_level ?? sessionState.hunter_level ?? 1,
+      grace_coins: profile?.grace_coins ?? (sessionState as any)?.grace_coins ?? 0,
     };
   }
   return null;
@@ -151,6 +152,7 @@ export async function getCurrentHunterTelemetryAction() {
     lastFatigueUpdateAt: profile?.last_fatigue_update_at ?? null,
     hunterLevel: profile?.current_level ?? 1,
     rank: profile?.rank ?? "Recruit",
+    graceCoins: profile?.grace_coins ?? (profile?.active_session_state as any)?.grace_coins ?? 0,
     lastHydrationSurgeAt: profile?.last_hydration_surge_at ?? null,
     attributes: attributes || null,
     activeSession: profile?.active_session_state || null,

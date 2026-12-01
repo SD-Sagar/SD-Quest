@@ -2,9 +2,12 @@ import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
 import { WorkoutRepository } from "@/server/repositories/workout.repository";
 import { PlayerRepository } from "@/server/repositories/player.repository";
+import { QuestRepository } from "@/server/repositories/quest.repository";
 import { DesktopNavbar } from "@/components/layout/DesktopNavbar";
 import { BottomNav } from "@/components/layout/BottomNav";
 import { GymTrainerHub } from "@/components/gym/GymTrainerHub";
+import { resolveServerLocalContext } from "@/lib/server-date";
+import { extractLocalDateFromTimestamp } from "@/lib/date";
 
 export const dynamic = "force-dynamic";
 
@@ -16,12 +19,23 @@ export default async function GymPage() {
 
   if (!user) redirect("/login");
 
-  const [profile, equipment, exerciseCatalog, completedWorkouts] = await Promise.all([
+  const { todayStr, dayName, timeZone } = await resolveServerLocalContext();
+
+  const [profile, equipment, exerciseCatalog, completedWorkouts, quests] = await Promise.all([
     PlayerRepository.getProfile(user.id),
     WorkoutRepository.getEquipment(user.id),
     WorkoutRepository.getExerciseCatalog(),
     WorkoutRepository.getTodaysCompletedWorkouts(user.id),
+    QuestRepository.getQuests(user.id),
   ]);
+
+  const isPushupQuestCompletedToday = quests.some((q) => {
+    if (q.status !== "completed") return false;
+    const doneDate = q.last_completed_date || extractLocalDateFromTimestamp(q.completed_at, timeZone);
+    if (doneDate !== todayStr) return false;
+    const t = q.title.toLowerCase();
+    return t.includes("pushup") || t.includes("push-up") || t.includes("push up");
+  });
 
   const isGymEnabled = profile?.enable_gym !== false;
 
@@ -60,6 +74,8 @@ export default async function GymPage() {
           initialCompletedSessions={completedWorkouts}
           initialActiveSession={profile?.active_session_state || null}
           profile={profile}
+          serverDayName={dayName}
+          isPushupQuestCompletedToday={isPushupQuestCompletedToday}
         />
       </main>
       <div className="md:hidden">
