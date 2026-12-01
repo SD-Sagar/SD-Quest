@@ -56,6 +56,19 @@ export type AttributeType =
   | "agility"
   | "vitality";
 
+export interface NotificationPreferences {
+  master_enabled: boolean;
+  hydration_hourly: boolean;
+  quest_pending: boolean;
+  quest_overtime: boolean;
+  fatigue_warning: boolean;
+  streak_rescue: boolean;
+  step_goal: boolean;
+  quiet_hours_start?: string; // e.g. "23:00"
+  quiet_hours_end?: string;   // e.g. "07:00"
+  last_alerts?: Record<string, string>; // ISO timestamps for deduplication
+}
+
 export interface Profile {
   id: string;
   name: string;
@@ -70,6 +83,10 @@ export interface Profile {
   xp_to_next_level: number;
   unallocated_stat_points?: number;
   grace_coins?: number;
+  daily_water_target_ml?: number;
+  daily_step_target?: number;
+  user_timezone?: string | null;
+  notification_preferences?: NotificationPreferences | null;
   last_mystery_box_claimed_date?: string | null;
   current_streak?: number;
   longest_streak?: number;

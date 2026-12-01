@@ -186,8 +186,9 @@ export function TodayDashboardView({
     router.push(`/gym?split=${dayName}`);
   };
 
-  const hydrationTarget = 3000;
-  const stepsTarget = 6000;
+  const sessionObj = (profile.active_session_state as any) || {};
+  const hydrationTarget = Number(profile.daily_water_target_ml ?? sessionObj.daily_water_target_ml ?? 3000);
+  const stepsTarget = Number(profile.daily_step_target ?? sessionObj.daily_step_target ?? 6000);
   const streakInfo = getEffectiveStreakInfo(profile, liveTodayStr);
 
   const userMainDomain = profile.active_main_quest || (isGymEnabled ? "fitness" : "career");
@@ -391,6 +392,7 @@ export function TodayDashboardView({
                   <WalkingMeter
                     activity={activity}
                     dateStr={liveTodayStr}
+                    targetSteps={stepsTarget}
                     userWeightKg={profile.weight_kg}
                     userHeightCm={profile.height_cm}
                   />

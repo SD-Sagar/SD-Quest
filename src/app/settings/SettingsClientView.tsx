@@ -8,7 +8,9 @@ import {
   deactivateMedicalSanctuaryAction,
 } from "@/server/actions/player.actions";
 import { triggerHaptic } from "@/lib/utils";
-import { Profile, EquipmentInventory, DailyNutritionTargets } from "@/types";
+import { Profile, EquipmentInventory, DailyNutritionTargets, NotificationPreferences } from "@/types";
+import { mergeNotificationPreferences } from "@/lib/notifications";
+import { NotificationSettingsModal } from "@/components/settings/NotificationSettingsModal";
 import {
   Shield,
   Dumbbell,
@@ -29,6 +31,9 @@ import {
   Plus,
   Clock,
   Activity,
+  Droplets,
+  Footprints,
+  Bell,
 } from "lucide-react";
 
 interface SettingsClientViewProps {
@@ -96,9 +101,26 @@ export function SettingsClientView({
   const [plate125kgCount, setPlate125kgCount] = useState<number | string>(equipment?.plate_1_25kg_count ?? 8);
   const [plate1kgCount, setPlate1kgCount] = useState<number | string>(equipment?.plate_1kg_count ?? 4);
 
-  // Nutrition states
+  // Nutrition & Biometric Target states
+  const sessionStateObj = (profile.active_session_state as any) || {};
   const [monthlyBudgetInr, setMonthlyBudgetInr] = useState<number | string>(
     nutritionTargets?.monthly_budget_inr ?? 4500
+  );
+  const [dailyWaterLitres, setDailyWaterLitres] = useState<number | string>(
+    Number(
+      ((profile.daily_water_target_ml ?? sessionStateObj.daily_water_target_ml ?? 3000) / 1000).toFixed(2)
+    )
+  );
+  const [dailyStepTarget, setDailyStepTarget] = useState<number | string>(
+    profile.daily_step_target ?? sessionStateObj.daily_step_target ?? 6000
+  );
+
+  // Notification Modal state
+  const [isNotificationModalOpen, setIsNotificationModalOpen] = useState(false);
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPreferences>(() =>
+    mergeNotificationPreferences(
+      profile.notification_preferences || sessionStateObj.notification_preferences
+    )
   );
 
   const totalPlateWeight =
@@ -136,6 +158,9 @@ export function SettingsClientView({
         plate125kgCount: Number(plate125kgCount),
         plate1kgCount: Number(plate1kgCount),
         monthlyBudgetInr: Number(monthlyBudgetInr),
+        dailyWaterTargetMl: Math.max(500, Math.round((Number(dailyWaterLitres) || 3) * 1000)),
+        dailyStepTarget: Math.max(500, Math.round(Number(dailyStepTarget) || 6000)),
+        userTimezone: typeof window !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined,
       });
 
       if (res.success) {
@@ -922,6 +947,150 @@ export function SettingsClientView({
           </div>
         )}
 
+        {/* Daily Hydration & Walking Step Goals */}
+        <div className="hunter-panel rounded-2xl sm:rounded-3xl border border-cyan-500/30 p-4 sm:p-6 space-y-4">
+          <div className="flex items-center gap-2 text-cyan-400 text-xs font-mono font-bold uppercase tracking-wider">
+            <Droplets className="w-4 h-4" />
+            <span>DAILY HYDRATION &amp; KINETIC TARGETS</span>
+          </div>
+
+          <p className="text-xs text-slate-400">
+            Configure your personal water and step milestones. Daily Challenge cards, XP triggers, streak qualification, and hourly hydration alerts automatically scale to these numbers.
+          </p>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Daily Water Goal (Litres) */}
+            <div className="p-3.5 rounded-2xl bg-[#070b14] border border-cyan-500/25 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                  <Droplets className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Daily Hydration Target</span>
+                </span>
+                <span className="text-xs font-mono font-bold text-cyan-300">
+                  {Math.max(500, Math.round((Number(dailyWaterLitres) || 3) * 1000)).toLocaleString()} ml
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {[2.5, 3.0, 3.5, 4.0, 5.0].map((litres) => (
+                  <button
+                    key={litres}
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic("light");
+                      setDailyWaterLitres(litres);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border transition ${
+                      Number(dailyWaterLitres) === litres
+                        ? "bg-cyan-500/25 text-cyan-300 border-cyan-400"
+                        : "bg-slate-900 text-slate-400 border-slate-800 hover:text-white"
+                    }`}
+                  >
+                    {litres.toFixed(1)}L
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center bg-slate-950 border border-slate-700 rounded-xl p-0.5 focus-within:border-cyan-400">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic("light");
+                    setDailyWaterLitres((prev) => Math.max(0.5, Number(((Number(prev) || 3) - 0.25).toFixed(2))));
+                  }}
+                  className="w-8 h-8 flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 shrink-0"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0.5"
+                  value={dailyWaterLitres}
+                  onChange={(e) => setDailyWaterLitres(e.target.value)}
+                  className="w-full text-center bg-transparent py-1 text-xs font-mono font-bold text-white focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                />
+                <span className="text-[10px] font-mono text-cyan-400 font-bold pr-2">L</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic("light");
+                    setDailyWaterLitres((prev) => Number(((Number(prev) || 3) + 0.25).toFixed(2)));
+                  }}
+                  className="w-8 h-8 flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Daily Step Goal */}
+            <div className="p-3.5 rounded-2xl bg-[#070b14] border border-cyan-500/25 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                  <Footprints className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Daily Step Target</span>
+                </span>
+                <span className="text-xs font-mono font-bold text-cyan-300">
+                  {Math.max(500, Math.round(Number(dailyStepTarget) || 6000)).toLocaleString()} steps
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {[5000, 6000, 8000, 10000, 12000].map((stepsVal) => (
+                  <button
+                    key={stepsVal}
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic("light");
+                      setDailyStepTarget(stepsVal);
+                    }}
+                    className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold border transition ${
+                      Number(dailyStepTarget) === stepsVal
+                        ? "bg-cyan-500/25 text-cyan-300 border-cyan-400"
+                        : "bg-slate-900 text-slate-400 border-slate-800 hover:text-white"
+                    }`}
+                  >
+                    {(stepsVal / 1000).toFixed(0)}k
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center bg-slate-950 border border-slate-700 rounded-xl p-0.5 focus-within:border-cyan-400">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic("light");
+                    setDailyStepTarget((prev) => Math.max(500, (Number(prev) || 6000) - 500));
+                  }}
+                  className="w-8 h-8 flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 shrink-0"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <input
+                  type="number"
+                  step="500"
+                  min="500"
+                  value={dailyStepTarget}
+                  onChange={(e) => setDailyStepTarget(e.target.value)}
+                  className="w-full text-center bg-transparent py-1 text-xs font-mono font-bold text-white focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                />
+                <span className="text-[10px] font-mono text-cyan-400 font-bold pr-2">STEPS</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic("light");
+                    setDailyStepTarget((prev) => (Number(prev) || 6000) + 500);
+                  }}
+                  className="w-8 h-8 flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
         {/* Save Configuration Button */}
         <button
           type="submit"
@@ -932,6 +1101,61 @@ export function SettingsClientView({
           <span>{isPending ? "ENCRYPTING CHANGES..." : "SAVE HUNTER CONFIGURATION"}</span>
         </button>
       </form>
+
+      {/* MOBILE SYSTEM ALERTS & CLOSED-APP PUSH NOTIFICATIONS */}
+      {(() => {
+        const activeRuleCount = [
+          notifPrefs.hydration_hourly,
+          notifPrefs.quest_pending,
+          notifPrefs.quest_overtime,
+          notifPrefs.fatigue_warning,
+          notifPrefs.streak_rescue,
+          notifPrefs.step_goal,
+        ].filter(Boolean).length;
+
+        return (
+          <div className="hunter-panel rounded-2xl sm:rounded-3xl border border-cyan-500/35 bg-[#080c16] p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[10px] font-mono font-bold tracking-widest text-cyan-400 uppercase font-solo">
+                  PWA PUSH PROTOCOL // BACKGROUND ALERTS
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[9.5px] font-mono font-bold border ${
+                    notifPrefs.master_enabled
+                      ? "bg-cyan-950/90 border-cyan-400 text-cyan-300"
+                      : "bg-slate-900 border-slate-700 text-slate-400"
+                  }`}
+                >
+                  {notifPrefs.master_enabled ? `ARMED (${activeRuleCount}/6)` : "MUTED / OFF"}
+                </span>
+              </div>
+              <h3 className="text-sm font-black text-white font-mono uppercase tracking-tight">
+                Mobile Push Notifications
+              </h3>
+              <p className="text-xs text-slate-400 max-w-xl">
+                Receive closed-app hourly hydration nudges (auto-stops at{" "}
+                <span className="text-cyan-300 font-mono font-bold">
+                  {(Math.max(500, Math.round((Number(dailyWaterLitres) || 3) * 1000)) / 1000).toFixed(1)}L
+                </span>
+                ), pending quest windows, overtime alerts, fatigue guardrails, and evening streak rescues.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic("medium");
+                setIsNotificationModalOpen(true);
+              }}
+              className="w-full sm:w-auto px-4 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-mono font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-[0_0_15px_rgba(0,229,255,0.2)] transition active:scale-95 shrink-0"
+            >
+              <Bell className="w-4 h-4" />
+              <span>CONFIGURE ALERTS</span>
+            </button>
+          </div>
+        );
+      })()}
 
       {/* HONORABLE MEDICAL SANCTUARY // INJURY & RECOVERY PROTOCOL */}
       <div
@@ -1167,6 +1391,14 @@ export function SettingsClientView({
           </button>
         </div>
       )}
+      <NotificationSettingsModal
+        isOpen={isNotificationModalOpen}
+        onClose={() => setIsNotificationModalOpen(false)}
+        initialPrefs={notifPrefs}
+        waterTargetMl={Math.max(500, Math.round((Number(dailyWaterLitres) || 3) * 1000))}
+        stepTarget={Math.max(500, Math.round(Number(dailyStepTarget) || 6000))}
+        onSaved={(updated) => setNotifPrefs(updated)}
+      />
     </div>
   );
 }

@@ -174,10 +174,13 @@ export async function initializeCharacterAction(params: {
   plate2kgCount?: number;
   plate125kgCount: number;
   plate1kgCount?: number;
-  // Daily Fuel & Budget
+  // Daily Fuel, Goals & Budget
   sattuDailyGrams?: number;
   boiledEggsWeeklyDays?: number;
   monthlyBudgetInr: number;
+  dailyWaterTargetMl?: number;
+  dailyStepTarget?: number;
+  userTimezone?: string;
 }): Promise<AuthActionResult> {
   const supabase = await createClient();
   const {
@@ -204,6 +207,9 @@ export async function initializeCharacterAction(params: {
       initialSleepHours: params.initialSleepHours,
       initialWakeUpTime: params.initialWakeUpTime,
       initialWakeUpIso: params.initialWakeUpIso,
+      daily_water_target_ml: params.dailyWaterTargetMl ?? 3000,
+      daily_step_target: params.dailyStepTarget ?? 6000,
+      user_timezone: params.userTimezone ?? null,
     });
 
     // 2. Initialize Equipment Inventory
@@ -249,6 +255,9 @@ export async function updateHunterSettingsAction(params: {
   name?: string;
   fitnessObjective?: string;
   monthlyBudgetInr?: number;
+  dailyWaterTargetMl?: number;
+  dailyStepTarget?: number;
+  userTimezone?: string;
   hasBench?: boolean;
   dumbbellHandleWeightKg?: number;
   hasBarbell?: boolean;
@@ -274,12 +283,27 @@ export async function updateHunterSettingsAction(params: {
   }
 
   try {
-    if (params.activeMainQuest || params.name || params.fitnessObjective || params.enableGym !== undefined) {
+    if (
+      params.activeMainQuest ||
+      params.name ||
+      params.fitnessObjective ||
+      params.enableGym !== undefined ||
+      params.dailyWaterTargetMl !== undefined ||
+      params.dailyStepTarget !== undefined ||
+      params.userTimezone !== undefined
+    ) {
       await PlayerRepository.updateProfile(user.id, {
         ...(params.activeMainQuest ? { active_main_quest: params.activeMainQuest } : {}),
         ...(params.enableGym !== undefined ? { enable_gym: params.enableGym } : {}),
         ...(params.name ? { name: params.name } : {}),
         ...(params.fitnessObjective ? { fitness_objective: params.fitnessObjective } : {}),
+        ...(params.dailyWaterTargetMl !== undefined
+          ? { daily_water_target_ml: Math.max(500, Math.round(params.dailyWaterTargetMl)) }
+          : {}),
+        ...(params.dailyStepTarget !== undefined
+          ? { daily_step_target: Math.max(500, Math.round(params.dailyStepTarget)) }
+          : {}),
+        ...(params.userTimezone !== undefined ? { user_timezone: params.userTimezone } : {}),
       });
     }
 

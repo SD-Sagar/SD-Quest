@@ -11,6 +11,7 @@ import { ActivityLog } from "@/types";
 interface WalkingMeterProps {
   activity: ActivityLog | null;
   dateStr: string;
+  targetSteps?: number;
   userWeightKg?: number;
   userHeightCm?: number;
 }
@@ -33,6 +34,7 @@ function computeKinetics(steps: number, weightKg = 70, heightCm = 175) {
 export function WalkingMeter({
   activity,
   dateStr,
+  targetSteps = 6000,
   userWeightKg = 70,
   userHeightCm = 175,
 }: WalkingMeterProps) {
@@ -60,7 +62,6 @@ export function WalkingMeter({
   const effectiveDateStr = dateStr || getLocalDateStr();
 
   const currentSteps = optimisticSteps;
-  const targetSteps = 6000;
   const percentage = Math.min(100, Math.round((currentSteps / targetSteps) * 100));
 
   // Live kinetics based on current optimistic steps
@@ -165,11 +166,11 @@ export function WalkingMeter({
             }}
             className={`px-2.5 py-1 rounded-lg border text-xs font-mono font-bold transition flex items-center gap-1 shadow-sm ${
               panelMode === "add"
-                ? "bg-emerald-500/25 text-emerald-300 border-emerald-400 shadow-[0_0_10px_rgba(16,185,129,0.3)]"
+                ? "bg-cyan-500/25 text-cyan-300 border-cyan-400 shadow-[0_0_10px_rgba(0,229,255,0.3)]"
                 : "border-slate-700 bg-slate-900 text-slate-300 hover:text-white"
             }`}
           >
-            <Plus className="w-3.5 h-3.5 text-emerald-400" />
+            <Plus className="w-3.5 h-3.5 text-cyan-400" />
             <span>ADD</span>
           </button>
 
@@ -199,9 +200,9 @@ export function WalkingMeter({
 
       {/* Mode A: ADD STEPS FORM */}
       {panelMode === "add" && (
-        <form onSubmit={handleAddSubmit} className="p-3.5 rounded-2xl bg-slate-900/95 border border-emerald-500/40 space-y-3 animate-in fade-in zoom-in-95 duration-150">
+        <form onSubmit={handleAddSubmit} className="p-3.5 rounded-2xl bg-slate-900/95 border border-cyan-500/40 space-y-3 animate-in fade-in zoom-in-95 duration-150">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] text-emerald-400 font-mono uppercase font-bold flex items-center gap-1">
+            <span className="text-[10px] text-cyan-400 font-mono uppercase font-bold flex items-center gap-1">
               <Plus className="w-3 h-3" />
               <span>Add Steps to Today&apos;s Total</span>
             </span>
@@ -225,7 +226,7 @@ export function WalkingMeter({
                   const cur = parseInt(addInput, 10) || 0;
                   setAddInput(String(cur + amt));
                 }}
-                className="px-2 py-0.5 rounded-md bg-emerald-950/70 border border-emerald-500/30 text-emerald-300 text-[10px] font-mono font-bold hover:bg-emerald-900/80 hover:border-emerald-400 transition"
+                className="px-2 py-0.5 rounded-md bg-cyan-950/70 border border-cyan-500/30 text-cyan-300 text-[10px] font-mono font-bold hover:bg-cyan-900/80 hover:border-cyan-400 transition"
               >
                 +{amt.toLocaleString()}
               </button>
@@ -254,7 +255,7 @@ export function WalkingMeter({
                   }}
                   className={`px-2 py-1 rounded-lg text-[10px] font-mono transition ${
                     completedMinutesAgo === pill.mins
-                      ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/60 font-bold shadow-sm"
+                      ? "bg-cyan-500/20 text-cyan-300 border border-cyan-400/60 font-bold shadow-sm"
                       : "bg-slate-950/80 text-slate-400 border border-slate-800 hover:text-white"
                   }`}
                 >
@@ -278,13 +279,13 @@ export function WalkingMeter({
               placeholder="e.g. 1500 steps to add"
               value={addInput}
               onChange={(e) => setAddInput(e.target.value)}
-              className="flex-1 rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500"
+              className="flex-1 rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-cyan-500"
               autoFocus
             />
             <button
               type="submit"
               disabled={isPending || addNum <= 0}
-              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs font-mono uppercase transition disabled:opacity-50 flex items-center gap-1 shadow-sm shrink-0"
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-bold text-xs font-mono uppercase transition disabled:opacity-50 flex items-center gap-1 shadow-sm shrink-0"
             >
               <Check className="w-3.5 h-3.5" />
               <span>CONFIRM</span>
@@ -293,11 +294,11 @@ export function WalkingMeter({
 
           {/* Live Preview */}
           {addNum > 0 && (
-            <div className="p-2 rounded-xl bg-slate-950/90 border border-emerald-900/40 text-[10.5px] font-mono text-slate-300 flex justify-between items-center">
+            <div className="p-2 rounded-xl bg-slate-950/90 border border-cyan-900/40 text-[10.5px] font-mono text-slate-300 flex justify-between items-center">
               <span>
-                {currentSteps.toLocaleString()} + <span className="text-emerald-400 font-bold">{addNum.toLocaleString()}</span> = <span className="text-white font-bold">{(currentSteps + addNum).toLocaleString()} steps</span>
+                {currentSteps.toLocaleString()} + <span className="text-cyan-400 font-bold">{addNum.toLocaleString()}</span> = <span className="text-white font-bold">{(currentSteps + addNum).toLocaleString()} steps</span>
               </span>
-              <span className="text-emerald-400 font-bold">
+              <span className="text-cyan-400 font-bold">
                 +{addedKinetics.distanceKm} km • +{addedKinetics.calories} kcal
               </span>
             </div>
@@ -349,11 +350,11 @@ export function WalkingMeter({
             <div className="p-2 rounded-xl bg-slate-950/90 border border-slate-800 text-[10.5px] font-mono text-slate-300 flex justify-between items-center">
               <span>
                 {currentSteps.toLocaleString()} → <span className="text-cyan-400 font-bold">{validEditNum.toLocaleString()} steps</span>
-                <span className={editDelta >= 0 ? " text-emerald-400 ml-1.5 font-bold" : " text-amber-400 ml-1.5 font-bold"}>
+                <span className={editDelta >= 0 ? " text-cyan-400 ml-1.5 font-bold" : " text-amber-400 ml-1.5 font-bold"}>
                   ({editDelta >= 0 ? `+${editDelta.toLocaleString()}` : editDelta.toLocaleString()})
                 </span>
               </span>
-              <span className={editDelta >= 0 ? "text-emerald-400 font-bold" : "text-amber-400 font-bold"}>
+              <span className={editDelta >= 0 ? "text-cyan-400 font-bold" : "text-amber-400 font-bold"}>
                 {deltaDistance >= 0 ? `+${deltaDistance.toFixed(2)}` : deltaDistance.toFixed(2)} km • {deltaCalories >= 0 ? `+${deltaCalories}` : deltaCalories} kcal
               </span>
             </div>
@@ -374,7 +375,7 @@ export function WalkingMeter({
 
         <div className="h-1.5 w-full bg-slate-900 rounded-full overflow-hidden border border-slate-800">
           <div
-            className="h-full bg-gradient-to-r from-emerald-500 to-cyan-500 rounded-full transition-all duration-300"
+            className="h-full bg-gradient-to-r from-blue-500 to-cyan-400 rounded-full transition-all duration-300"
             style={{ width: `${percentage}%` }}
           />
         </div>

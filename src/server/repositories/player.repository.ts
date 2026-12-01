@@ -29,6 +29,20 @@ export class PlayerRepository {
     const profile = data as Profile;
     const sessionState = ((profile.active_session_state as any) || {});
 
+    // Resilient fallback for custom hydration/step goals, timezone, and notification prefs
+    if ((profile.daily_water_target_ml === undefined || profile.daily_water_target_ml === null) && sessionState.daily_water_target_ml) {
+      profile.daily_water_target_ml = Number(sessionState.daily_water_target_ml);
+    }
+    if ((profile.daily_step_target === undefined || profile.daily_step_target === null) && sessionState.daily_step_target) {
+      profile.daily_step_target = Number(sessionState.daily_step_target);
+    }
+    if (!profile.user_timezone && sessionState.user_timezone) {
+      profile.user_timezone = sessionState.user_timezone;
+    }
+    if (!profile.notification_preferences && sessionState.notification_preferences) {
+      profile.notification_preferences = sessionState.notification_preferences;
+    }
+
     // Resilient fallback for poison debuff expiry from active_session_state if dedicated column is not yet migrated
     if (!profile.poison_expires_at && sessionState.poison_expires_at) {
       profile.poison_expires_at = sessionState.poison_expires_at;
@@ -275,10 +289,16 @@ export class PlayerRepository {
     const sleepStartDate = new Date(wakeUpDate.getTime() - sleepDurationMs);
     const rollingSleepMins = Math.round(initialHours * 60);
 
+    const waterTargetMl = Math.max(500, Math.round(Number(profileData.daily_water_target_ml) || 3000));
+    const stepTarget = Math.max(500, Math.round(Number(profileData.daily_step_target) || 6000));
+
     const initialSessionState = {
       last_sleep_completed_at: wakeUpDate.toISOString(),
       last_sleep_started_at: sleepStartDate.toISOString(),
       rolling_sleep_minutes: rollingSleepMins,
+      daily_water_target_ml: waterTargetMl,
+      daily_step_target: stepTarget,
+      ...(profileData.user_timezone ? { user_timezone: profileData.user_timezone } : {}),
       is_sleeping: false,
     };
 
@@ -296,6 +316,9 @@ export class PlayerRepository {
       xp_to_next_level: calculateXpForNextLevel(1),
       unallocated_stat_points: 0,
       grace_coins: 0,
+      daily_water_target_ml: waterTargetMl,
+      daily_step_target: stepTarget,
+      ...(profileData.user_timezone ? { user_timezone: profileData.user_timezone } : {}),
       current_streak: 0,
       longest_streak: 0,
       last_streak_date: null,
@@ -325,6 +348,9 @@ export class PlayerRepository {
       delete insertPayload.last_sleep_started_at;
       delete insertPayload.rolling_sleep_minutes;
       delete insertPayload.grace_coins;
+      delete insertPayload.daily_water_target_ml;
+      delete insertPayload.daily_step_target;
+      delete insertPayload.user_timezone;
       const retry = await supabase
         .from("profiles")
         .insert(insertPayload)
@@ -367,6 +393,34 @@ export class PlayerRepository {
   static async updateProfile(userId: string, data: Partial<Profile>): Promise<Profile> {
     const supabase = await createClient();
     const updatePayload: Record<string, any> = { ...data };
+
+    // Always mirror custom targets, timezone & notification preferences into active_session_state
+    // so settings work seamlessly even before optional SQL columns are applied
+    if (
+      "daily_water_target_ml" in updatePayload ||
+      "daily_step_target" in updatePayload ||
+      "user_timezone" in updatePayload ||
+      "notification_preferences" in updatePayload
+    ) {
+      const existing = await this.getProfile(userId);
+      const prevSession = ((existing?.active_session_state as any) || {});
+      updatePayload.active_session_state = {
+        ...prevSession,
+        ...(updatePayload.daily_water_target_ml !== undefined
+          ? { daily_water_target_ml: updatePayload.daily_water_target_ml }
+          : {}),
+        ...(updatePayload.daily_step_target !== undefined
+          ? { daily_step_target: updatePayload.daily_step_target }
+          : {}),
+        ...(updatePayload.user_timezone !== undefined
+          ? { user_timezone: updatePayload.user_timezone }
+          : {}),
+        ...(updatePayload.notification_preferences !== undefined
+          ? { notification_preferences: updatePayload.notification_preferences }
+          : {}),
+      };
+    }
+
     let { data: updated, error } = await supabase
       .from("profiles")
       .update(updatePayload)
@@ -374,8 +428,12 @@ export class PlayerRepository {
       .select()
       .single();
 
-    if (error && error.message.toLowerCase().includes("column") && "enable_gym" in updatePayload) {
+    if (error && error.message.toLowerCase().includes("column")) {
       delete updatePayload.enable_gym;
+      delete updatePayload.daily_water_target_ml;
+      delete updatePayload.daily_step_target;
+      delete updatePayload.user_timezone;
+      delete updatePayload.notification_preferences;
       const retry = await supabase
         .from("profiles")
         .update(updatePayload)
@@ -1014,13 +1072,21 @@ export class PlayerRepository {
             q.priority === "urgent"
         );
 
-    // Task 2: Hydration >= 3000ml
-    const totalWaterMl = (hydrationRes.data || []).reduce((acc: number, row: any) => acc + (Number(row.amount_ml) || 0), 0);
-    const task2Done = totalWaterMl >= 3000;
+    const sessionObj = (profile.active_session_state as any) || {};
+    const hydrationGoalMl = Number(
+      profile.daily_water_target_ml ?? sessionObj.daily_water_target_ml ?? 3000
+    );
+    const stepsGoal = Number(
+      profile.daily_step_target ?? sessionObj.daily_step_target ?? 6000
+    );
 
-    // Task 3: Steps >= 6000
+    // Task 2: Hydration >= user daily target
+    const totalWaterMl = (hydrationRes.data || []).reduce((acc: number, row: any) => acc + (Number(row.amount_ml) || 0), 0);
+    const task2Done = totalWaterMl >= hydrationGoalMl;
+
+    // Task 3: Steps >= user daily target
     const totalSteps = Number(activityRes.data?.steps || 0);
-    const task3Done = totalSteps >= 6000;
+    const task3Done = totalSteps >= stepsGoal;
 
     // Task 4: Tactical Side Quest(s)
     const task4Done = isFitnessDomain
@@ -1199,6 +1265,11 @@ export class PlayerRepository {
 
     const nextState: Record<string, any> = {
       ...(prev.grace_coins !== undefined ? { grace_coins: prev.grace_coins } : {}),
+      ...(prev.daily_water_target_ml !== undefined ? { daily_water_target_ml: prev.daily_water_target_ml } : {}),
+      ...(prev.daily_step_target !== undefined ? { daily_step_target: prev.daily_step_target } : {}),
+      ...(prev.user_timezone ? { user_timezone: prev.user_timezone } : {}),
+      ...(prev.notification_preferences ? { notification_preferences: prev.notification_preferences } : {}),
+      ...(prev.push_subscriptions ? { push_subscriptions: prev.push_subscriptions } : {}),
       ...(prev.last_sleep_completed_at ? { last_sleep_completed_at: prev.last_sleep_completed_at } : {}),
       ...(prev.last_sleep_started_at ? { last_sleep_started_at: prev.last_sleep_started_at } : {}),
       ...(prev.rolling_sleep_minutes !== undefined ? { rolling_sleep_minutes: prev.rolling_sleep_minutes } : {}),
@@ -1249,6 +1320,11 @@ export class PlayerRepository {
     // Preserve persistent circadian, poison, inactivity & Grace Coin telemetry while clearing active runtime keys
     const preservedState: Record<string, any> = {};
     if (sessionState.grace_coins !== undefined) preservedState.grace_coins = sessionState.grace_coins;
+    if (sessionState.daily_water_target_ml !== undefined) preservedState.daily_water_target_ml = sessionState.daily_water_target_ml;
+    if (sessionState.daily_step_target !== undefined) preservedState.daily_step_target = sessionState.daily_step_target;
+    if (sessionState.user_timezone) preservedState.user_timezone = sessionState.user_timezone;
+    if (sessionState.notification_preferences) preservedState.notification_preferences = sessionState.notification_preferences;
+    if (sessionState.push_subscriptions) preservedState.push_subscriptions = sessionState.push_subscriptions;
     if (sessionState.last_sleep_completed_at) preservedState.last_sleep_completed_at = sessionState.last_sleep_completed_at;
     if (sessionState.last_sleep_started_at) preservedState.last_sleep_started_at = sessionState.last_sleep_started_at;
     if (sessionState.rolling_sleep_minutes !== undefined) preservedState.rolling_sleep_minutes = sessionState.rolling_sleep_minutes;

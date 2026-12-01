@@ -29,9 +29,12 @@ export async function logDailyActivityAction(params: {
   const activity = await ActivityRepository.upsertActivity(user.id, params);
 
   // Update physical biological fatigue based on steps & hunter endurance
+  let userStepGoal = 6000;
   try {
     const profile = await PlayerRepository.getProfile(user.id);
     const attrs = await PlayerRepository.getAttributes(user.id);
+    const sessionState = (profile?.active_session_state as any) || {};
+    userStepGoal = Number(profile?.daily_step_target ?? sessionState.daily_step_target ?? 6000);
     const physicalResistance = Math.max(
       0.35,
       1 / (1 + (Number(attrs?.endurance || 1) + Number(attrs?.vitality || 1)) * 0.006 + Math.max(0, (profile?.current_level || 1) - 1) * 0.005)
@@ -69,8 +72,8 @@ export async function logDailyActivityAction(params: {
     console.warn("Step fatigue update non-fatal error:", err);
   }
 
-  // If daily steps target met (e.g. >= 6000 steps), award endurance and discipline XP
-  if (params.steps >= 6000) {
+  // If daily steps target met, award endurance and discipline XP
+  if (params.steps >= userStepGoal) {
     await PlayerRepository.grantXpAndAttributes({
       userId: user.id,
       xpDelta: 40,

@@ -3,11 +3,13 @@
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { getLocalDateStr } from "@/lib/date";
+import { syncHunterTimezoneAction } from "@/server/actions/notifications.actions";
 
 export function ClientTimezoneSync() {
   const router = useRouter();
   const lastCheckedDateRef = useRef<string>(getLocalDateStr());
   const hiddenAtRef = useRef<number | null>(null);
+  const syncedTzRef = useRef<string | null>(null);
 
   useEffect(() => {
     try {
@@ -25,6 +27,11 @@ export function ClientTimezoneSync() {
         const cookies = getCookies();
         let needsRefresh = forceRefresh;
         let rolledOver = false;
+
+        if (currentTz && syncedTzRef.current !== currentTz) {
+          syncedTzRef.current = currentTz;
+          syncHunterTimezoneAction(currentTz).catch(() => {});
+        }
 
         if (cookies["user_tz"] !== currentTz) {
           document.cookie = `user_tz=${encodeURIComponent(currentTz)}; path=/; max-age=31536000; SameSite=Lax`;

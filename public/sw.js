@@ -1,8 +1,8 @@
 // =============================================================================
-// SD-QUEST SERVICE WORKER (OFFLINE APP SHELL & PWA ACCELERATION)
+// SD-QUEST SERVICE WORKER (OFFLINE APP SHELL + MOBILE PUSH NOTIFICATIONS)
 // =============================================================================
 
-const CACHE_NAME = "sd-quest-v1";
+const CACHE_NAME = "sd-quest-v2";
 const OFFLINE_URLS = [
   "/",
   "/favicon.ico",
@@ -34,7 +34,6 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
-  // Only handle GET requests for offline caching
   if (event.request.method !== "GET") return;
 
   event.respondWith(
@@ -46,3 +45,58 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
+// Background Push Handler (Fires even when the mobile PWA is closed)
+self.addEventListener("push", (event) => {
+  let payload = {
+    title: "SD-Quest // System Alert",
+    body: "You have an active hunter directive update.",
+    url: "/",
+    tag: "sd-quest-alert",
+    icon: "/icons/icon-192x192.png",
+    badge: "/icons/icon-72x72.png",
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      payload = { ...payload, ...parsed };
+    } catch {
+      payload.body = event.data.text() || payload.body;
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: payload.icon,
+      badge: payload.badge,
+      tag: payload.tag,
+      renotify: true,
+      data: { url: payload.url || "/" },
+      vibrate: [120, 60, 120],
+    })
+  );
+});
+
+// Notification Tap Handler — Focuses open PWA window or navigates directly
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || "/";
+
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ("focus" in client) {
+          client.focus();
+          if ("navigate" in client && targetUrl) {
+            return client.navigate(targetUrl);
+          }
+          return client;
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+    })
+  );
+});
