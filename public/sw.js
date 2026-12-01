@@ -2,7 +2,7 @@
 // SD-QUEST SERVICE WORKER (OFFLINE APP SHELL + MOBILE PUSH NOTIFICATIONS)
 // =============================================================================
 
-const CACHE_NAME = "sd-quest-v2";
+const CACHE_NAME = "sd-quest-v3";
 const OFFLINE_URLS = [
   "/",
   "/favicon.ico",
@@ -72,31 +72,39 @@ self.addEventListener("push", (event) => {
       badge: payload.badge,
       tag: payload.tag,
       renotify: true,
+      requireInteraction: true,
+      silent: false,
       data: { url: payload.url || "/" },
       vibrate: [120, 60, 120],
     })
   );
 });
 
-// Notification Tap Handler — Focuses open PWA window or navigates directly
+// Notification Tap Handler — Closes notification and opens/focuses SD-Quest
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const targetUrl = (event.notification.data && event.notification.data.url) || "/";
 
   event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
-      for (const client of clientList) {
-        if ("focus" in client) {
-          client.focus();
-          if ("navigate" in client && targetUrl) {
-            return client.navigate(targetUrl);
+    Promise.all([
+      self.registration
+        .getNotifications()
+        .then((list) => list.forEach((n) => n.close()))
+        .catch(() => {}),
+      self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
+        for (const client of clientList) {
+          if ("focus" in client) {
+            client.focus();
+            if ("navigate" in client && targetUrl) {
+              return client.navigate(targetUrl);
+            }
+            return client;
           }
-          return client;
         }
-      }
-      if (self.clients.openWindow) {
-        return self.clients.openWindow(targetUrl);
-      }
-    })
+        if (self.clients.openWindow) {
+          return self.clients.openWindow(targetUrl);
+        }
+      }),
+    ])
   );
 });

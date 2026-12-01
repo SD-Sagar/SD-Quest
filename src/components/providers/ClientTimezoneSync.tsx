@@ -86,8 +86,22 @@ export function ClientTimezoneSync() {
         }
       };
 
-      // Initial mount sync
+      const clearOpenedAppNotifications = () => {
+        if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+        navigator.serviceWorker
+          .getRegistration()
+          .then((reg) => reg?.getNotifications?.())
+          .then((list) => {
+            if (Array.isArray(list)) {
+              list.forEach((n) => n.close());
+            }
+          })
+          .catch(() => {});
+      };
+
+      // Initial mount sync & clear notifications upon opening the app
       syncDateAndCookies(false);
+      clearOpenedAppNotifications();
 
       const onLocalHydration = (e: any) => forwardToChannel("hydrationUpdated", e.detail);
       const onLocalWorkout = (e: any) => forwardToChannel("workoutCompleted", e.detail);
@@ -104,12 +118,14 @@ export function ClientTimezoneSync() {
         } else if (document.visibilityState === "visible") {
           const awayMs = hiddenAtRef.current ? Date.now() - hiddenAtRef.current : 0;
           hiddenAtRef.current = null;
+          clearOpenedAppNotifications();
           // Auto-refresh whenever returning after >= 3s away OR if midnight passed
           syncDateAndCookies(awayMs >= 3000);
         }
       };
 
       const handleFocusOrOnline = () => {
+        clearOpenedAppNotifications();
         syncDateAndCookies(true);
       };
 

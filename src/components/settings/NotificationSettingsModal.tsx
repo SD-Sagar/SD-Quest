@@ -122,6 +122,30 @@ export function NotificationSettingsModal({
 
   if (!isOpen) return null;
 
+  const clearNotificationsByPrefs = async (nextPrefs: NotificationPreferences) => {
+    if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (!reg || typeof reg.getNotifications !== "function") return;
+      const openList = await reg.getNotifications();
+      for (const notif of openList) {
+        const tag = notif.tag || "";
+        if (!nextPrefs.master_enabled) {
+          notif.close();
+          continue;
+        }
+        if (!nextPrefs.hydration_hourly && tag === "sd-quest-hydration") notif.close();
+        if (!nextPrefs.quest_pending && tag.startsWith("sd-quest-pending")) notif.close();
+        if (!nextPrefs.quest_overtime && tag.startsWith("sd-quest-overtime")) notif.close();
+        if (!nextPrefs.fatigue_warning && (tag === "sd-quest-fatigue" || tag === "sd-quest-circadian")) notif.close();
+        if (!nextPrefs.streak_rescue && tag === "sd-quest-streak") notif.close();
+        if (!nextPrefs.step_goal && tag === "sd-quest-steps") notif.close();
+      }
+    } catch {
+      // ignore notification query errors
+    }
+  };
+
   const ensureDevicePushSubscribed = async (): Promise<boolean> => {
     if (typeof window === "undefined" || !("Notification" in window)) {
       setStatusBanner({
@@ -227,8 +251,9 @@ export function NotificationSettingsModal({
           }
         }
         const res = await saveNotificationPreferencesAction(next);
+        await clearNotificationsByPrefs(next);
         onSaved?.(res.preferences);
-        setStatusBanner({ type: "info", text: "All system mobile alerts paused." });
+        setStatusBanner({ type: "info", text: "All system mobile alerts paused and cleared." });
       } catch (e: any) {
         setStatusBanner({ type: "error", text: e?.message || "Failed to disable notifications." });
       } finally {
@@ -265,6 +290,7 @@ export function NotificationSettingsModal({
         await ensureDevicePushSubscribed();
       }
       const res = await saveNotificationPreferencesAction(prefs, tz);
+      await clearNotificationsByPrefs(prefs);
       onSaved?.(res.preferences);
       setStatusBanner({
         type: "info",
@@ -302,10 +328,11 @@ export function NotificationSettingsModal({
         const reg = await navigator.serviceWorker.ready.catch(() => null);
         if (reg && typeof reg.showNotification === "function") {
           await reg.showNotification("SD-Quest // Test Alert", {
-            body: `Water Goal: ${(waterTargetMl / 1000).toFixed(1)}L • Step Goal: ${stepTarget.toLocaleString()} steps. System link verified!`,
+            body: `Water Goal: ${(waterTargetMl / 1000).toFixed(1)}L • Step Goal: ${stepTarget.toLocaleString()} steps. Stays until swiped or opened!`,
             icon: "/icons/icon-192x192.png",
             badge: "/icons/icon-72x72.png",
             tag: "sd-quest-local-test",
+            requireInteraction: true,
           });
           setStatusBanner({
             type: "info",
