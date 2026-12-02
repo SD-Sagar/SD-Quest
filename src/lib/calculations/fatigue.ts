@@ -350,6 +350,7 @@ export interface SessionFatigueParams {
   graceCoinSpent?: boolean;
   isMeditation?: boolean;
   isHydrationSurge?: boolean;
+  explicitOvertimeMinutes?: number;
 }
 
 /**
@@ -382,8 +383,11 @@ export function calculateSessionFatigueDelta(params: SessionFatigueParams): Sess
   } = params;
 
   const domain = determineTaskDomain(linkedAttributes, category);
-  const overtimeMinutes = Math.max(0, durationMinutes - targetMinutes);
-  const normalMinutes = Math.min(durationMinutes, targetMinutes);
+  const rawTimerOvertime = Math.max(0, durationMinutes - targetMinutes);
+  const requestedOvertime = Math.max(rawTimerOvertime, Math.max(0, params.explicitOvertimeMinutes ?? 0));
+  // Active overtime cannot exceed actual active work performed in this session
+  const overtimeMinutes = Math.min(durationMinutes, requestedOvertime);
+  const normalMinutes = Math.max(0, Math.min(durationMinutes - overtimeMinutes, targetMinutes));
 
   // Overtime Surge Multiplier (+0.75x baseline acceleration)
   let overtimeSurgeMultiplier = overtimeMinutes > 0 ? 1.75 : 1.0;
@@ -459,13 +463,19 @@ export function calculateSessionFatigueDelta(params: SessionFatigueParams): Sess
       physicalDelta = 0;
 
       // Overtime without Grace Coin triggers LIVE EXP DRAIN (-0.50 XP/sec = -30 XP/min)
+      // Grace Coin grants a +60 minute clean buffer before drain resumes.
       if (overtimeMinutes > 0) {
-        if (params.graceCoinSpent) {
-          summaryMessage = `Recreational Protocol (Grace Coin Active): Mental fatigue purged by ${Math.abs(mentalDelta)}%. Overtime protected!`;
+        const unshieldedOvertimeMinutes = params.graceCoinSpent
+          ? Math.max(0, overtimeMinutes - 60)
+          : overtimeMinutes;
+        if (params.graceCoinSpent && unshieldedOvertimeMinutes <= 0) {
+          summaryMessage = `Recreational Protocol (Grace Coin Active): Mental fatigue purged by ${Math.abs(mentalDelta)}%. +60m overtime buffer protected!`;
         } else {
-          const overtimeSecs = Math.round(overtimeMinutes * 60);
+          const overtimeSecs = Math.round(unshieldedOvertimeMinutes * 60);
           drainPenaltyXp = Math.round(overtimeSecs * 0.50); // -0.50 XP per second
-          summaryMessage = `Dopamine Runaway: Pure fun overtime exceeded set limit! Live EXP drain penalty of -${drainPenaltyXp} XP applied (-0.50 XP/s).`;
+          summaryMessage = params.graceCoinSpent
+            ? `Dopamine Runaway: Grace Coin +60m shield exceeded! Drain penalty of -${drainPenaltyXp} XP applied on extra overtime (-0.50 XP/s).`
+            : `Dopamine Runaway: Pure fun overtime exceeded set limit! Live EXP drain penalty of -${drainPenaltyXp} XP applied (-0.50 XP/s).`;
         }
       } else {
         summaryMessage = `Recreational Protocol: Mental Fatigue purged by ${Math.abs(mentalDelta)}%!`;

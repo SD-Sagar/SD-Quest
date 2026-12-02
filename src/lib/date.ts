@@ -150,3 +150,115 @@ export function getUtcBoundsForLocalDate(
     endUtcIso: endLocal.toISOString(),
   };
 }
+
+function getWallClockInTimezone(
+  d: Date,
+  timeZone?: string | null
+): { dateStr: string; secsSinceMidnight: number } {
+  if (timeZone) {
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+      }).formatToParts(d);
+      const map: Record<string, string> = {};
+      for (const p of parts) {
+        if (p.type !== "literal") map[p.type] = p.value;
+      }
+      const hour = map.hour === "24" ? 0 : parseInt(map.hour, 10);
+      const minute = parseInt(map.minute, 10);
+      const second = parseInt(map.second, 10);
+      return {
+        dateStr: `${map.year}-${map.month}-${map.day}`,
+        secsSinceMidnight: (hour * 60 + minute) * 60 + second,
+      };
+    } catch {
+      // Fallback to runtime local getters below
+    }
+  }
+  return {
+    dateStr: getLocalDateStr(d),
+    secsSinceMidnight: (d.getHours() * 60 + d.getMinutes()) * 60 + d.getSeconds(),
+  };
+}
+
+/**
+ * Computes overtime seconds relative to a quest's scheduled [startTime – endTime] wall-clock window
+ * in the caller's timezone (or server-resolved timezone), handling both same-day shifts that run
+ * past midnight and overnight shifts.
+ */
+export function computeWindowOvertimeSeconds(params: {
+  startTime?: string | null;
+  endTime?: string | null;
+  now?: Date;
+  timeZone?: string | null;
+  sessionStartedAtIso?: string | null;
+}): { isWindowOvertime: boolean; windowOvertimeSeconds: number } {
+  const { startTime, endTime, now = new Date(), timeZone, sessionStartedAtIso } = params;
+  if (!startTime || !endTime) {
+    return { isWindowOvertime: false, windowOvertimeSeconds: 0 };
+  }
+
+  const [sh, sm] = startTime.split(":").map(Number);
+  const [eh, em] = endTime.split(":").map(Number);
+  if (isNaN(sh) || isNaN(sm) || isNaN(eh) || isNaN(em)) {
+    return { isWindowOvertime: false, windowOvertimeSeconds: 0 };
+  }
+
+  const startSecs = (sh * 60 + sm) * 60;
+  const endSecs = (eh * 60 + em) * 60;
+  const nowWall = getWallClockInTimezone(now, timeZone);
+
+  let dayDiff = 0;
+  let startedSecs = nowWall.secsSinceMidnight;
+  if (sessionStartedAtIso) {
+    const parsedStart = new Date(sessionStartedAtIso);
+    if (!isNaN(parsedStart.getTime())) {
+      const startWall = getWallClockInTimezone(parsedStart, timeZone);
+      startedSecs = startWall.secsSinceMidnight;
+      const [ny, nm, nd] = nowWall.dateStr.split("-").map(Number);
+      const [sy, smon, sd] = startWall.dateStr.split("-").map(Number);
+      if (ny && nm && nd && sy && smon && sd) {
+        dayDiff = Math.max(
+          0,
+          Math.round((Date.UTC(ny, nm - 1, nd) - Date.UTC(sy, smon - 1, sd)) / 86400000)
+        );
+      }
+    }
+  }
+
+  let isOver = false;
+  let overSecs = 0;
+
+  if (endSecs >= startSecs) {
+    // Daytime shift (e.g. 10:45 to 19:30), including spillover past midnight
+    if (dayDiff >= 1) {
+      isOver = true;
+      overSecs = Math.max(0, dayDiff * 86400 + nowWall.secsSinceMidnight - endSecs);
+    } else if (nowWall.secsSinceMidnight >= endSecs) {
+      isOver = true;
+      overSecs = nowWall.secsSinceMidnight - endSecs;
+    }
+  } else {
+    // Overnight shift (e.g. 22:00 to 06:00)
+    if (dayDiff >= 2 || (dayDiff === 1 && startedSecs < startSecs && nowWall.secsSinceMidnight >= endSecs)) {
+      const endOffsetDays = startedSecs >= startSecs ? 1 : 0;
+      isOver = true;
+      overSecs = Math.max(0, (dayDiff - endOffsetDays) * 86400 + nowWall.secsSinceMidnight - endSecs);
+    } else if (nowWall.secsSinceMidnight >= endSecs && nowWall.secsSinceMidnight < startSecs) {
+      isOver = true;
+      overSecs = nowWall.secsSinceMidnight - endSecs;
+    }
+  }
+
+  return {
+    isWindowOvertime: isOver,
+    windowOvertimeSeconds: Math.max(0, Math.round(overSecs)),
+  };
+}

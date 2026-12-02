@@ -16,7 +16,7 @@ import {
 import { useAppDispatch, useAppSelector } from "@/store";
 import { endQuestSession, minimizeQuestSession, updateQuestLiveFatigue } from "@/store/slices/questUiSlice";
 import { triggerHaptic } from "@/lib/utils";
-import { getLocalDateStr } from "@/lib/date";
+import { computeWindowOvertimeSeconds, getLocalDateStr } from "@/lib/date";
 import confetti from "canvas-confetti";
 import { Play, Pause, X, CheckCircle2, Zap, Flame, Shield, Minimize2, AlertTriangle, Moon, Lock } from "lucide-react";
 import { Quest, AttributeType } from "@/types";
@@ -44,6 +44,7 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
   const [showSleepDeprivedModal, setShowSleepDeprivedModal] = useState(false);
   const [graceCoinShield, setGraceCoinShield] = useState(false);
   const [graceCoinsAvailable, setGraceCoinsAvailable] = useState(0);
+  const [spendingCoin, setSpendingCoin] = useState(false);
   const [startTimeIso, setStartTimeIso] = useState<string | null>(() => {
     if (reduxStartedAt) {
       return new Date(reduxStartedAt).toISOString();
@@ -133,7 +134,10 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
           if (active.mental_fatigue !== undefined) initialMnt = Number(active.mental_fatigue) || initialMnt;
           if (active.physical_fatigue !== undefined) initialPhy = Number(active.physical_fatigue) || initialPhy;
           if (active.hunter_level !== undefined) initLvl = Number(active.hunter_level) || initLvl;
-          if (active.grace_coin_consumed || active.grace_coin_consumed_for_session === quest.id) {
+          if (
+            active.grace_coin_consumed_for_session === quest.id ||
+            (!active.grace_coin_consumed_for_session && active.grace_coin_consumed)
+          ) {
             setGraceCoinShield(true);
           }
           if (active.grace_coins !== undefined) {
@@ -267,40 +271,19 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
       return { isWindowOvertime: false, windowOvertimeSeconds: 0, windowEndTimeLabel: "" };
     }
 
-    const [sh, sm] = scheduledWindow.startTime.split(":").map(Number);
-    const [eh, em] = scheduledWindow.endTime.split(":").map(Number);
-    if (isNaN(sh) || isNaN(sm) || isNaN(eh) || isNaN(em)) {
-      return { isWindowOvertime: false, windowOvertimeSeconds: 0, windowEndTimeLabel: "" };
-    }
-
-    const currentSecs =
-      (currentWallClock.getHours() * 60 + currentWallClock.getMinutes()) * 60 + currentWallClock.getSeconds();
-    const startSecs = (sh * 60 + sm) * 60;
-    const endSecs = (eh * 60 + em) * 60;
-
-    let isOver = false;
-    let overSecs = 0;
-
-    if (endSecs >= startSecs) {
-      // Standard daytime shift (e.g. 10:45 to 19:30)
-      if (currentSecs >= endSecs) {
-        isOver = true;
-        overSecs = currentSecs - endSecs;
-      }
-    } else {
-      // Cross-midnight shift (e.g. 22:00 to 06:00)
-      if (currentSecs >= endSecs && currentSecs < startSecs) {
-        isOver = true;
-        overSecs = currentSecs - endSecs;
-      }
-    }
+    const res = computeWindowOvertimeSeconds({
+      startTime: scheduledWindow.startTime,
+      endTime: scheduledWindow.endTime,
+      now: currentWallClock,
+      sessionStartedAtIso: startTimeIso || quest.started_at || null,
+    });
 
     return {
-      isWindowOvertime: isOver,
-      windowOvertimeSeconds: overSecs,
+      isWindowOvertime: res.isWindowOvertime,
+      windowOvertimeSeconds: res.windowOvertimeSeconds,
       windowEndTimeLabel: scheduledWindow.endTime,
     };
-  }, [scheduledWindow, currentWallClock]);
+  }, [scheduledWindow, currentWallClock, startTimeIso, quest.started_at]);
 
   const todayStr = getLocalDateStr();
   const isPartiallyDoneToday =
@@ -337,8 +320,11 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
   const currentLivePhysical =
     reduxQuestState.currentPhysicalFatigue ?? baseProfilePhysical;
 
-  // Live EXP Drain calculation for unshielded pure fun (-0.50 XP/sec)
-  const liveDrainedXp = Number((overtimeSeconds * 0.5).toFixed(1));
+  // Live EXP Drain calculation for unshielded pure fun (-0.50 XP/sec), with +60m Grace Coin shield buffer
+  const unshieldedOvertimeSeconds = graceCoinShield
+    ? Math.max(0, overtimeSeconds - 3600)
+    : overtimeSeconds;
+  const liveDrainedXp = Number((unshieldedOvertimeSeconds * 0.5).toFixed(1));
 
   const handleSavePartial = async () => {
     if (isOvertime || isSleepQuest) return;
@@ -358,21 +344,21 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
   };
 
   const handleSpendGraceCoin = async () => {
+    if (spendingCoin || graceCoinShield) return;
     triggerHaptic("heavy");
+    setSpendingCoin(true);
     try {
-      const res = await spendGraceCoinAction();
+      const res = await spendGraceCoinAction(quest.id);
       if (res.success) {
         setGraceCoinShield(true);
         setGraceCoinsAvailable(res.remainingCoins);
-        const active = await getActiveSessionAction();
-        await saveActiveSessionAction({
-          ...active,
-          grace_coin_consumed: true,
-          grace_coin_consumed_for_session: quest.id,
-        });
+      } else {
+        setGraceCoinsAvailable(res.remainingCoins);
       }
     } catch (e) {
       console.error("Failed to spend Grace Coin:", e);
+    } finally {
+      setSpendingCoin(false);
     }
   };
 
@@ -427,7 +413,8 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
     // Standard Quest Handling
     setLoading(true);
     try {
-      await clearActiveSessionAction();
+      // Do NOT clear active session before completeQuestAction: server reads grace_coin_consumed_for_session
+      // and clears active session atomically upon completion.
       await completeQuestAction(quest.id, Math.max(1, seconds), {
         isRepeatSession: reduxQuestState.isRepeatSession,
         isOffDaySession: reduxQuestState.isOffDaySession,
@@ -708,18 +695,35 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
           ) : isOvertime && isPureFunQuest ? (
             <div className="space-y-2 text-left">
               {graceCoinShield ? (
-                <div className="p-2 rounded-xl bg-amber-950/40 border border-amber-500/40 text-amber-300">
-                  <div className="flex items-center justify-between font-bold">
-                    <span className="flex items-center gap-1">
-                      <span>🪙</span>
-                      <span>GRACE COIN SHIELD ACTIVE</span>
-                    </span>
-                    <span className="text-[10px] text-amber-400 font-mono">0 DRAIN</span>
+                unshieldedOvertimeSeconds <= 0 ? (
+                  <div className="p-2 rounded-xl bg-amber-950/40 border border-amber-500/40 text-amber-300">
+                    <div className="flex items-center justify-between font-bold">
+                      <span className="flex items-center gap-1">
+                        <span>🪙</span>
+                        <span>GRACE COIN SHIELD ACTIVE</span>
+                      </span>
+                      <span className="text-[10px] text-amber-400 font-mono">
+                        0 DRAIN • {Math.ceil((3600 - overtimeSeconds) / 60)}m LEFT
+                      </span>
+                    </div>
+                    <p className="text-[10.5px] text-slate-300 mt-0.5">
+                      +60-minute clean buffer active. Leisure running without EXP drain.
+                    </p>
                   </div>
-                  <p className="text-[10.5px] text-slate-300 mt-0.5">
-                    +60-minute clean buffer unlocked. Leisure running without penalties.
-                  </p>
-                </div>
+                ) : (
+                  <div className="p-2.5 rounded-xl bg-red-950/50 border border-red-500/50 text-red-300 space-y-1 animate-pulse">
+                    <div className="flex items-center justify-between font-bold text-red-400">
+                      <span className="flex items-center gap-1">
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        <span>+60M SHIELD EXCEEDED</span>
+                      </span>
+                      <span className="text-white font-mono font-black">-{liveDrainedXp} XP</span>
+                    </div>
+                    <p className="text-[10.5px] text-slate-300 leading-tight">
+                      Your +60m Grace Coin buffer has expired. Live EXP drain active on extra overtime (-0.50 XP/s).
+                    </p>
+                  </div>
+                )
               ) : (
                 <div className="p-2.5 rounded-xl bg-red-950/50 border border-red-500/50 text-red-300 space-y-1.5 animate-pulse">
                   <div className="flex items-center justify-between font-bold text-red-400">
@@ -735,11 +739,16 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
                   {graceCoinsAvailable > 0 && (
                     <button
                       type="button"
+                      disabled={spendingCoin}
                       onClick={handleSpendGraceCoin}
-                      className="w-full mt-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10.5px] font-mono font-bold uppercase transition flex items-center justify-center gap-1 shadow-md shadow-amber-950"
+                      className="w-full mt-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 text-[10.5px] font-mono font-bold uppercase transition flex items-center justify-center gap-1 shadow-md shadow-amber-950"
                     >
                       <span>🪙</span>
-                      <span>USE GRACE COIN (+60m Shield • {graceCoinsAvailable} Left)</span>
+                      <span>
+                        {spendingCoin
+                          ? "ACTIVATING SHIELD..."
+                          : `USE GRACE COIN (+60m Shield • ${graceCoinsAvailable} Left)`}
+                      </span>
                     </button>
                   )}
                 </div>

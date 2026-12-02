@@ -699,14 +699,17 @@ export class PlayerRepository {
     let newStatPoints = currentProfile.unallocated_stat_points || 0;
 
     const existingSession = (currentProfile.active_session_state as any) || {};
+    const prevHighestLevel = currentProfile.lifetime_highest_level || 1;
+    const prevHighestRank = getRankForLevel(prevHighestLevel);
+    const newHighestLevelsGained = Math.max(0, newLevel - prevHighestLevel);
     let graceCoinsDelta = 0;
 
-    if (transition.isPromoted && transition.levelsDelta > 0) {
-      graceCoinsDelta += transition.levelsDelta * 1; // +1 Grace Coin per Level Up
+    if (transition.isPromoted && newHighestLevelsGained > 0) {
+      graceCoinsDelta += newHighestLevelsGained * 1; // +1 Grace Coin per NEW milestone Level Up
     }
 
-    if (newRank !== currentProfile.rank && transition.levelsDelta > 0) {
-      graceCoinsDelta += 3; // +3 Grace Coins on Class Advancement
+    if (newHighestLevelsGained > 0 && newRank !== prevHighestRank) {
+      graceCoinsDelta += 3; // +3 Grace Coins on NEW milestone Class Advancement
     }
 
     const currentCoins = currentProfile.grace_coins ?? existingSession.grace_coins ?? 0;
@@ -971,13 +974,33 @@ export class PlayerRepository {
 
     updatePayload.active_session_state = sessionState;
 
-    const { error } = await supabase.from("profiles").update(updatePayload).eq("id", userId);
-    if (error) {
-      console.warn("Retrying useGraceCoin without dedicated columns:", error.message);
-      delete updatePayload.grace_coins;
-      delete updatePayload.last_sleep_started_at;
-      delete updatePayload.rolling_sleep_minutes;
-      await supabase.from("profiles").update(updatePayload).eq("id", userId);
+    // Optimistic balance check prevents concurrent double-tap double-spends when grace_coins column exists
+    if (profile.grace_coins !== undefined && profile.grace_coins !== null) {
+      const { data: updatedRow, error } = await supabase
+        .from("profiles")
+        .update(updatePayload)
+        .eq("id", userId)
+        .eq("grace_coins", currentCoins)
+        .select("id")
+        .maybeSingle();
+
+      if (error) {
+        console.warn("Retrying useGraceCoin without dedicated columns:", error.message);
+        delete updatePayload.grace_coins;
+        delete updatePayload.last_sleep_started_at;
+        delete updatePayload.rolling_sleep_minutes;
+        await supabase.from("profiles").update(updatePayload).eq("id", userId);
+      } else if (!updatedRow) {
+        throw new Error("Grace Coin already consumed by another request.");
+      }
+    } else {
+      const { error } = await supabase.from("profiles").update(updatePayload).eq("id", userId);
+      if (error) {
+        delete updatePayload.grace_coins;
+        delete updatePayload.last_sleep_started_at;
+        delete updatePayload.rolling_sleep_minutes;
+        await supabase.from("profiles").update(updatePayload).eq("id", userId);
+      }
     }
 
     return {
@@ -1226,7 +1249,10 @@ export class PlayerRepository {
     };
   }
 
-  static async spendGraceCoin(userId: string): Promise<{ success: boolean; remainingCoins: number }> {
+  static async spendGraceCoin(
+    userId: string,
+    questId?: string
+  ): Promise<{ success: boolean; remainingCoins: number }> {
     const supabase = await createClient();
     const profile = await this.getProfile(userId);
     if (!profile) return { success: false, remainingCoins: 0 };
@@ -1239,20 +1265,43 @@ export class PlayerRepository {
     }
 
     const remaining = currentCoins - 1;
+    const nextSessionState: Record<string, any> = {
+      ...existingSession,
+      grace_coins: remaining,
+      grace_coin_consumed: true,
+      grace_coin_consumed_at: new Date().toISOString(),
+    };
+    if (questId) {
+      nextSessionState.grace_coin_consumed_for_session = questId;
+    }
+
     const updatePayload: Record<string, any> = {
       grace_coins: remaining,
-      active_session_state: {
-        ...existingSession,
-        grace_coins: remaining,
-        grace_coin_consumed_at: new Date().toISOString(),
-      },
+      active_session_state: nextSessionState,
       updated_at: new Date().toISOString(),
     };
 
-    const { error } = await supabase.from("profiles").update(updatePayload).eq("id", userId);
-    if (error) {
-      delete updatePayload.grace_coins;
-      await supabase.from("profiles").update(updatePayload).eq("id", userId);
+    if (profile.grace_coins !== undefined && profile.grace_coins !== null) {
+      const { data: updatedRow, error } = await supabase
+        .from("profiles")
+        .update(updatePayload)
+        .eq("id", userId)
+        .eq("grace_coins", currentCoins)
+        .select("id")
+        .maybeSingle();
+
+      if (error) {
+        delete updatePayload.grace_coins;
+        await supabase.from("profiles").update(updatePayload).eq("id", userId);
+      } else if (!updatedRow) {
+        return { success: false, remainingCoins: currentCoins };
+      }
+    } else {
+      const { error } = await supabase.from("profiles").update(updatePayload).eq("id", userId);
+      if (error) {
+        delete updatePayload.grace_coins;
+        await supabase.from("profiles").update(updatePayload).eq("id", userId);
+      }
     }
 
     return { success: true, remainingCoins: remaining };

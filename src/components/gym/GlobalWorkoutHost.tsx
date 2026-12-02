@@ -14,10 +14,32 @@ import { getActiveSessionAction, clearActiveSessionAction, syncFatigueOnSessionA
 import { ActiveWorkoutModal } from "./ActiveWorkoutModal";
 import { LiveQuestStopwatch } from "@/components/quests/LiveQuestStopwatch";
 import { triggerHaptic } from "@/lib/utils";
-import { getLocalDateStr } from "@/lib/date";
+import { computeWindowOvertimeSeconds, getLocalDateStr } from "@/lib/date";
 import { Dumbbell, Clock, Maximize2, X, ChevronDown, ChevronUp } from "lucide-react";
 import { calculateSessionFatigueDelta, calculatePassiveFatigueDecay, determineTaskDomain } from "@/lib/calculations/fatigue";
-import { AttributeType } from "@/types";
+import { AttributeType, Quest } from "@/types";
+
+function extractQuestScheduledWindow(quest: Quest): { startTime: string; endTime: string } | null {
+  const pc = quest.penalty_config as any;
+  if (pc?.scheduled_start_time && pc?.scheduled_end_time) {
+    return { startTime: pc.scheduled_start_time as string, endTime: pc.scheduled_end_time as string };
+  }
+  const match = quest.description?.match(/\[Time Window:\s*(\d{1,2}:\d{2})\s*[–-]\s*(\d{1,2}:\d{2})\]/);
+  if (match) {
+    return { startTime: match[1], endTime: match[2] };
+  }
+  return null;
+}
+
+function getPreviousDoneSecondsToday(quest: Quest): number {
+  const todayStr = getLocalDateStr();
+  const isPartiallyDoneToday =
+    (quest.status === "in_progress" || quest.last_completed_date === todayStr) &&
+    quest.status !== "completed";
+  return isPartiallyDoneToday
+    ? (Number((quest.penalty_config as any)?.accumulated_seconds) ?? ((Number(quest.actual_duration_minutes) || 0) * 60))
+    : 0;
+}
 
 export function GlobalWorkoutHost() {
   const dispatch = useAppDispatch();
@@ -127,6 +149,19 @@ export function GlobalWorkoutHost() {
       setQuestElapsedSeconds(elapsedSecs);
 
       const targetMins = activeQuest.estimated_duration_minutes || 60;
+      const previousDoneSecs = getPreviousDoneSecondsToday(activeQuest);
+      const targetRemainingForSession = Math.max(0.1, targetMins - previousDoneSecs / 60);
+      const scheduledWindow = extractQuestScheduledWindow(activeQuest);
+      const startedAtIso = new Date(questStartedAtTimestamp).toISOString();
+      const windowOt = scheduledWindow
+        ? computeWindowOvertimeSeconds({
+            startTime: scheduledWindow.startTime,
+            endTime: scheduledWindow.endTime,
+            now: new Date(now),
+            sessionStartedAtIso: startedAtIso,
+          })
+        : { isWindowOvertime: false, windowOvertimeSeconds: 0 };
+
       const isMeditationQuest =
         activeQuest.category === "meditation" ||
         activeQuest.description?.includes("[MEDITATION_PROTOCOL]") ||
@@ -136,7 +171,8 @@ export function GlobalWorkoutHost() {
 
       const liveFatigue = calculateSessionFatigueDelta({
         durationMinutes: elapsedSecs / 60,
-        targetMinutes: targetMins,
+        targetMinutes: targetRemainingForSession,
+        explicitOvertimeMinutes: windowOt.windowOvertimeSeconds / 60,
         isFun: activeQuest.is_fun,
         linkedAttributes: linkedAttrs as AttributeType[],
         category: activeQuest.category,
@@ -149,7 +185,6 @@ export function GlobalWorkoutHost() {
         isHydrationSurge: surgeRemainingSecs > 0,
       });
 
-      const startedAtIso = new Date(questStartedAtTimestamp).toISOString();
       const passiveDecay = calculatePassiveFatigueDecay(
         startedAtIso,
         questUiState.initialMentalFatigue,
@@ -259,18 +294,22 @@ export function GlobalWorkoutHost() {
   if (isQuestActive && isQuestMinimized && activeQuest) {
     const targetMins = activeQuest.estimated_duration_minutes || 60;
     const targetSecs = targetMins * 60;
-
-    const todayStr = getLocalDateStr();
-    const isPartiallyDoneToday =
-      (activeQuest.status === "in_progress" || activeQuest.last_completed_date === todayStr) &&
-      activeQuest.status !== "completed";
-    const previousDoneSeconds = isPartiallyDoneToday
-      ? (Number(activeQuest.penalty_config?.accumulated_seconds) ?? ((Number(activeQuest.actual_duration_minutes) || 0) * 60))
-      : 0;
+    const previousDoneSeconds = getPreviousDoneSecondsToday(activeQuest);
 
     const totalCumulativeSecs = previousDoneSeconds + questElapsedSeconds;
-    const totalCumulativeMins = Math.floor(totalCumulativeSecs / 60);
-    const isOvertime = totalCumulativeSecs >= targetSecs;
+    const scheduledWindow = extractQuestScheduledWindow(activeQuest);
+    const windowOt = scheduledWindow
+      ? computeWindowOvertimeSeconds({
+          startTime: scheduledWindow.startTime,
+          endTime: scheduledWindow.endTime,
+          sessionStartedAtIso: questStartedAtTimestamp
+            ? new Date(questStartedAtTimestamp).toISOString()
+            : null,
+        })
+      : { isWindowOvertime: false, windowOvertimeSeconds: 0 };
+
+    const isTimerOvertime = totalCumulativeSecs >= targetSecs;
+    const isOvertime = isTimerOvertime || windowOt.isWindowOvertime;
 
     const dispHrs = Math.floor(totalCumulativeSecs / 3600);
     const dispMins = Math.floor((totalCumulativeSecs % 3600) / 60);
@@ -290,9 +329,11 @@ export function GlobalWorkoutHost() {
     );
     const isPureFunQuest = Boolean(activeQuest.is_fun && (!funHasGrowth || linkedAttrs.length === 0));
 
-    const overtimeSecs = Math.max(0, totalCumulativeSecs - targetSecs);
+    const timerOvertimeSecs = Math.max(0, totalCumulativeSecs - targetSecs);
+    const overtimeSecs = Math.max(timerOvertimeSecs, windowOt.windowOvertimeSeconds);
+    const overtimeMins = Math.floor(overtimeSecs / 60);
     const liveDrainXp = Math.round(overtimeSecs * 0.50);
-    const overtimeBlocks = Math.floor(Math.max(0, totalCumulativeMins - targetMins) / 5);
+    const overtimeBlocks = Math.floor(overtimeMins / 5);
     const meditationSurgePercent = overtimeBlocks * 10;
 
     const totalMental = questUiState.currentMentalFatigue;
@@ -384,7 +425,7 @@ export function GlobalWorkoutHost() {
                     : "bg-cyan-950/50 text-cyan-300 border-cyan-500/30"
                 }`}
               >
-                ⏱ {timeFormatted} {isOvertime ? `(+${totalCumulativeMins - targetMins}m)` : ""}
+                ⏱ {timeFormatted} {isOvertime ? `(+${overtimeMins}m)` : ""}
               </span>
             </div>
 

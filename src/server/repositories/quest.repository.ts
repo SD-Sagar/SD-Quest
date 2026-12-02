@@ -7,7 +7,7 @@ import {
   getFatigueStatus,
   determineTaskDomain,
 } from "@/lib/calculations/fatigue";
-import { extractLocalDateFromTimestamp } from "@/lib/date";
+import { computeWindowOvertimeSeconds, extractLocalDateFromTimestamp } from "@/lib/date";
 import { resolveServerLocalContext } from "@/lib/server-date";
 
 export class QuestRepository {
@@ -235,16 +235,16 @@ export class QuestRepository {
       quest.title.toLowerCase().includes("meditat");
     const graceCoinSpent = Boolean(
       sessionState.grace_coin_consumed_for_session === quest.id ||
-      (sessionState.grace_coin_consumed_at &&
+      (!sessionState.grace_coin_consumed_for_session &&
+        sessionState.grace_coin_consumed_at &&
         Date.now() - new Date(sessionState.grace_coin_consumed_at).getTime() < 3 * 3600 * 1000)
     );
 
-    // Evaluate Scheduled Time Window Overtime (Dual-Trigger Overtime)
+    // Evaluate Scheduled Time Window Overtime (Dual-Trigger Overtime in hunter's local timezone)
     let explicitWindowOvertimeMins = 0;
     if (options?.windowOvertimeSeconds && options.windowOvertimeSeconds > 0) {
       explicitWindowOvertimeMins = options.windowOvertimeSeconds / 60;
     } else {
-      // Server-side check if completed after scheduled end time
       const pc = (quest.penalty_config as any) || {};
       const endTime =
         pc.scheduled_end_time ||
@@ -253,32 +253,23 @@ export class QuestRepository {
         pc.scheduled_start_time ||
         quest.description?.match(/\[Time Window:\s*(\d{1,2}:\d{2})\s*[–-]\s*\d{1,2}:\d{2}\]/)?.[1];
       if (endTime && startTime) {
-        const [sh, sm] = startTime.split(":").map(Number);
-        const [eh, em] = endTime.split(":").map(Number);
-        const now = new Date();
-        const currentSecs =
-          (now.getHours() * 60 + now.getMinutes()) * 60 + now.getSeconds();
-        const startSecs = (sh * 60 + sm) * 60;
-        const endSecs = (eh * 60 + em) * 60;
-        if (endSecs >= startSecs && currentSecs > endSecs) {
-          explicitWindowOvertimeMins = (currentSecs - endSecs) / 60;
-        } else if (endSecs < startSecs && currentSecs > endSecs && currentSecs < startSecs) {
-          explicitWindowOvertimeMins = (currentSecs - endSecs) / 60;
-        }
+        const win = computeWindowOvertimeSeconds({
+          startTime,
+          endTime,
+          timeZone,
+          sessionStartedAtIso: sessionState.started_at || quest.started_at || null,
+        });
+        explicitWindowOvertimeMins = win.windowOvertimeSeconds / 60;
       }
     }
 
-    const timerOvertimeMinutes = Math.max(0, sessionDurationMinutes - targetRemainingForSession);
-    const effectiveOvertimeMinutes = Math.max(timerOvertimeMinutes, explicitWindowOvertimeMins);
-    const effectiveSessionDurationMinutes =
-      effectiveOvertimeMinutes > timerOvertimeMinutes
-        ? targetRemainingForSession + effectiveOvertimeMinutes
-        : sessionDurationMinutes;
-
-    // 3. Compute fatigue delta & overtime surge for this final session
+    // 3. Compute fatigue delta & overtime surge for this final session.
+    // Pass true active sessionDurationMinutes + explicitOvertimeMinutes so breaks don't inflate normal fatigue,
+    // while active work past scheduled End Time still triggers overtime surge & fatigue.
     const fatigueDelta = calculateSessionFatigueDelta({
-      durationMinutes: effectiveSessionDurationMinutes,
+      durationMinutes: sessionDurationMinutes,
       targetMinutes: targetRemainingForSession,
+      explicitOvertimeMinutes: explicitWindowOvertimeMins,
       isFun: quest.is_fun || false,
       linkedAttributes: Object.keys(quest.attribute_rewards || {}) as AttributeType[],
       category: isMeditation ? "meditation" : quest.category,
@@ -310,17 +301,17 @@ export class QuestRepository {
     let newPhysical: number;
 
     if (isMeditation || quest.is_fun) {
-      newMental = Math.min(100, Math.max(0, Number(((profile?.mental_fatigue ?? 0) + effMentalDelta).toFixed(2))));
+      newMental = Math.min(100, Math.max(0, Number((decay.newMentalFatigue + effMentalDelta).toFixed(2))));
       newPhysical = Math.min(100, Math.max(0, Number((decay.newPhysicalFatigue + effPhysicalDelta).toFixed(2))));
     } else if (domain === "mental") {
-      newMental = Math.min(100, Math.max(0, Number(((profile?.mental_fatigue ?? 0) + effMentalDelta).toFixed(2))));
+      newMental = Math.min(100, Math.max(0, Number((decay.newMentalFatigue + effMentalDelta).toFixed(2))));
       newPhysical = Math.min(100, Math.max(0, Number((decay.newPhysicalFatigue + effPhysicalDelta).toFixed(2))));
     } else if (domain === "physical") {
-      newPhysical = Math.min(100, Math.max(0, Number(((profile?.physical_fatigue ?? 0) + effPhysicalDelta).toFixed(2))));
+      newPhysical = Math.min(100, Math.max(0, Number((decay.newPhysicalFatigue + effPhysicalDelta).toFixed(2))));
       newMental = Math.min(100, Math.max(0, Number((decay.newMentalFatigue + effMentalDelta).toFixed(2))));
     } else {
-      newMental = Math.min(100, Math.max(0, Number(((profile?.mental_fatigue ?? 0) + effMentalDelta).toFixed(2))));
-      newPhysical = Math.min(100, Math.max(0, Number(((profile?.physical_fatigue ?? 0) + effPhysicalDelta).toFixed(2))));
+      newMental = Math.min(100, Math.max(0, Number((decay.newMentalFatigue + effMentalDelta).toFixed(2))));
+      newPhysical = Math.min(100, Math.max(0, Number((decay.newPhysicalFatigue + effPhysicalDelta).toFixed(2))));
     }
 
     // 4. Calculate fatigue debuff & scaled rewards (Neural Lockout = 0% XP if Mental > 90%, Physical > 90% = -50% XP)
@@ -531,17 +522,17 @@ export class QuestRepository {
     let newPhysical: number;
 
     if (isMeditation || quest.is_fun) {
-      newMental = Math.min(100, Math.max(0, Number(((profile?.mental_fatigue ?? 0) + effMentalDelta).toFixed(2))));
+      newMental = Math.min(100, Math.max(0, Number((decay.newMentalFatigue + effMentalDelta).toFixed(2))));
       newPhysical = Math.min(100, Math.max(0, Number((decay.newPhysicalFatigue + effPhysicalDelta).toFixed(2))));
     } else if (domain === "mental") {
-      newMental = Math.min(100, Math.max(0, Number(((profile?.mental_fatigue ?? 0) + effMentalDelta).toFixed(2))));
+      newMental = Math.min(100, Math.max(0, Number((decay.newMentalFatigue + effMentalDelta).toFixed(2))));
       newPhysical = Math.min(100, Math.max(0, Number((decay.newPhysicalFatigue + effPhysicalDelta).toFixed(2))));
     } else if (domain === "physical") {
-      newPhysical = Math.min(100, Math.max(0, Number(((profile?.physical_fatigue ?? 0) + effPhysicalDelta).toFixed(2))));
+      newPhysical = Math.min(100, Math.max(0, Number((decay.newPhysicalFatigue + effPhysicalDelta).toFixed(2))));
       newMental = Math.min(100, Math.max(0, Number((decay.newMentalFatigue + effMentalDelta).toFixed(2))));
     } else {
-      newMental = Math.min(100, Math.max(0, Number(((profile?.mental_fatigue ?? 0) + effMentalDelta).toFixed(2))));
-      newPhysical = Math.min(100, Math.max(0, Number(((profile?.physical_fatigue ?? 0) + effPhysicalDelta).toFixed(2))));
+      newMental = Math.min(100, Math.max(0, Number((decay.newMentalFatigue + effMentalDelta).toFixed(2))));
+      newPhysical = Math.min(100, Math.max(0, Number((decay.newPhysicalFatigue + effPhysicalDelta).toFixed(2))));
     }
 
     // 4. Update quest status & accumulated duration down to the exact second

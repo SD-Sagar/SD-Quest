@@ -92,7 +92,7 @@ export async function claimDailyMysteryBoxAction() {
   return result;
 }
 
-export async function spendGraceCoinAction() {
+export async function spendGraceCoinAction(questId?: string) {
   const supabase = await createClient();
   const {
     data: { user },
@@ -100,7 +100,7 @@ export async function spendGraceCoinAction() {
 
   if (!user) throw new Error("Unauthorized");
 
-  const result = await PlayerRepository.spendGraceCoin(user.id);
+  const result = await PlayerRepository.spendGraceCoin(user.id, questId);
   revalidatePath("/");
   return result;
 }
