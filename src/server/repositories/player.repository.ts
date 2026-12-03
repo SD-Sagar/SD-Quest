@@ -511,6 +511,22 @@ export class PlayerRepository {
     return this.setPoisonDebuffExpiry(userId, null);
   }
 
+  private static calculateMilestoneGraceCoinsDelta(
+    prevHighestLevel: number,
+    newLevel: number,
+    newRank: string
+  ): number {
+    const newHighestLevelsGained = Math.max(0, newLevel - prevHighestLevel);
+    if (newHighestLevelsGained <= 0) return 0;
+
+    let delta = newHighestLevelsGained * 1; // +1 Grace Coin per NEW milestone level up
+    const prevHighestRank = getRankForLevel(prevHighestLevel);
+    if (newRank !== prevHighestRank) {
+      delta += 3; // +3 Grace Coins on NEW milestone Class Advancement
+    }
+    return delta;
+  }
+
   static async grantXpAndAttributes(params: {
     userId: string;
     xpDelta: number;
@@ -524,10 +540,10 @@ export class PlayerRepository {
     let finalXpDelta = params.xpDelta;
     let finalNotes = params.notes || "";
 
-    // Check hunter status modifiers: Fatigue, 2X EXP Booster, Sleep Deprivation, Poison, Chicken Status
+    // Check hunter status modifiers & pre-RPC milestone baseline (select("*") stays resilient across unmigrated columns)
     const { data: profile } = await supabase
       .from("profiles")
-      .select("condition, chicken_status_expires_at, poison_expires_at, mental_fatigue, physical_fatigue, exp_booster_multiplier, exp_booster_expires_at, sleep_deprived_expires_at")
+      .select("*")
       .eq("id", params.userId)
       .single();
 
@@ -590,6 +606,13 @@ export class PlayerRepository {
       }
     }
 
+    const preRpcHighestLevel = Math.max(
+      Number(profile?.lifetime_highest_level) || 1,
+      Number(profile?.current_level) || 1
+    );
+    const preRpcSession = (profile?.active_session_state as any) || {};
+    const preRpcCoins = Number(profile?.grace_coins ?? preRpcSession.grace_coins ?? 0);
+
     // If delta is negative (penalty/drain), always run through direct TypeScript transition engine
     // to guarantee universal de-leveling and demotion without relying on Postgres RPC!
     if (finalXpDelta >= 0) {
@@ -603,6 +626,42 @@ export class PlayerRepository {
       });
 
       if (!error && data) {
+        const rpcNewLevel = Number((data as any).new_level) || 1;
+        const rpcNewRank = String((data as any).new_rank || getRankForLevel(rpcNewLevel));
+        const graceCoinsDelta = this.calculateMilestoneGraceCoinsDelta(
+          preRpcHighestLevel,
+          rpcNewLevel,
+          rpcNewRank
+        );
+
+        if (graceCoinsDelta > 0) {
+          const finalCoins = Math.max(0, preRpcCoins + graceCoinsDelta);
+          const coinUpdate: Record<string, any> = {
+            grace_coins: finalCoins,
+            active_session_state: {
+              ...preRpcSession,
+              grace_coins: finalCoins,
+            },
+            updated_at: new Date().toISOString(),
+          };
+          const { error: coinErr } = await supabase
+            .from("profiles")
+            .update(coinUpdate)
+            .eq("id", params.userId);
+          if (coinErr) {
+            delete coinUpdate.grace_coins;
+            await supabase
+              .from("profiles")
+              .update(coinUpdate)
+              .eq("id", params.userId);
+          }
+          return {
+            ...(data as any),
+            grace_coins_gained: graceCoinsDelta,
+            grace_coins: finalCoins,
+          };
+        }
+
         return data;
       }
     }
@@ -699,18 +758,13 @@ export class PlayerRepository {
     let newStatPoints = currentProfile.unallocated_stat_points || 0;
 
     const existingSession = (currentProfile.active_session_state as any) || {};
-    const prevHighestLevel = currentProfile.lifetime_highest_level || 1;
-    const prevHighestRank = getRankForLevel(prevHighestLevel);
-    const newHighestLevelsGained = Math.max(0, newLevel - prevHighestLevel);
-    let graceCoinsDelta = 0;
-
-    if (transition.isPromoted && newHighestLevelsGained > 0) {
-      graceCoinsDelta += newHighestLevelsGained * 1; // +1 Grace Coin per NEW milestone Level Up
-    }
-
-    if (newHighestLevelsGained > 0 && newRank !== prevHighestRank) {
-      graceCoinsDelta += 3; // +3 Grace Coins on NEW milestone Class Advancement
-    }
+    const prevHighestLevel = Math.max(
+      Number(currentProfile.lifetime_highest_level) || 1,
+      Number(currentProfile.current_level) || 1
+    );
+    const graceCoinsDelta = transition.isPromoted
+      ? this.calculateMilestoneGraceCoinsDelta(prevHighestLevel, newLevel, newRank)
+      : 0;
 
     const currentCoins = currentProfile.grace_coins ?? existingSession.grace_coins ?? 0;
     const finalGraceCoins = Math.max(0, currentCoins + graceCoinsDelta);

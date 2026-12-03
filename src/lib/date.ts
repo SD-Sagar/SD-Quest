@@ -262,3 +262,100 @@ export function computeWindowOvertimeSeconds(params: {
     windowOvertimeSeconds: Math.max(0, Math.round(overSecs)),
   };
 }
+
+/**
+ * Resolves scheduled window ([Time Window: HH:MM – HH:MM] / penalty_config.scheduled_start_time &
+ * scheduled_end_time) OR explicit quest deadline (YYYY-MM-DDTHH:MM) to determine whether a quest
+ * has crossed its scheduled end time and how many overtime seconds have elapsed past that limit.
+ */
+export function computeQuestOvertimeState(params: {
+  quest: {
+    category?: string | null;
+    description?: string | null;
+    penalty_config?: any;
+    deadline?: string | null;
+    start_date?: string | null;
+    recurrence?: string | null;
+    started_at?: string | null;
+    is_sleep?: boolean;
+  };
+  now?: Date;
+  timeZone?: string | null;
+  sessionStartedAtIso?: string | null;
+}): {
+  isWindowOvertime: boolean;
+  windowOvertimeSeconds: number;
+  endTimeLabel: string;
+  source: "window" | "deadline" | null;
+} {
+  const { quest, now = new Date(), timeZone, sessionStartedAtIso } = params;
+  if (quest.category === "sleep" || quest.is_sleep) {
+    return { isWindowOvertime: false, windowOvertimeSeconds: 0, endTimeLabel: "", source: null };
+  }
+
+  const nowWall = getWallClockInTimezone(now, timeZone);
+  const pc = (quest.penalty_config as any) || {};
+  const endTime =
+    pc.scheduled_end_time ||
+    quest.description?.match(/\[Time Window:\s*\d{1,2}:\d{2}\s*[–-]\s*(\d{1,2}:\d{2})\]/)?.[1];
+  const startTime =
+    pc.scheduled_start_time ||
+    quest.description?.match(/\[Time Window:\s*(\d{1,2}:\d{2})\s*[–-]\s*\d{1,2}:\d{2}\]/)?.[1] ||
+    (endTime ? "00:00" : undefined);
+
+  // 1. Explicit daily / shift Time Window
+  if (endTime && startTime) {
+    const isOneTimeFuture =
+      (!quest.recurrence || quest.recurrence === "none") &&
+      Boolean(quest.start_date && quest.start_date > nowWall.dateStr) &&
+      !sessionStartedAtIso;
+    if (isOneTimeFuture) {
+      return { isWindowOvertime: false, windowOvertimeSeconds: 0, endTimeLabel: endTime, source: "window" };
+    }
+
+    const res = computeWindowOvertimeSeconds({
+      startTime,
+      endTime,
+      now,
+      timeZone,
+      sessionStartedAtIso: sessionStartedAtIso ?? quest.started_at ?? null,
+    });
+    return {
+      isWindowOvertime: res.isWindowOvertime,
+      windowOvertimeSeconds: res.windowOvertimeSeconds,
+      endTimeLabel: endTime,
+      source: "window",
+    };
+  }
+
+  // 2. Fallback to explicit wall-clock deadline (e.g. "2026-12-03T19:30:00")
+  if (quest.deadline) {
+    const match = quest.deadline.match(/^(\d{4}-\d{2}-\d{2})T(\d{1,2}):(\d{2})/);
+    if (match) {
+      const dlDate = match[1];
+      const dlHour = parseInt(match[2], 10);
+      const dlMin = parseInt(match[3], 10);
+      const dlLabel = `${String(dlHour).padStart(2, "0")}:${String(dlMin).padStart(2, "0")}`;
+      const dlSecs = (dlHour * 60 + dlMin) * 60;
+
+      const [ny, nm, nd] = nowWall.dateStr.split("-").map(Number);
+      const [dy, dm, dd] = dlDate.split("-").map(Number);
+      if (ny && nm && nd && dy && dm && dd) {
+        const dayDiff = Math.round(
+          (Date.UTC(ny, nm - 1, nd) - Date.UTC(dy, dm - 1, dd)) / 86400000
+        );
+        if (dayDiff > 0 || (dayDiff === 0 && nowWall.secsSinceMidnight >= dlSecs)) {
+          return {
+            isWindowOvertime: true,
+            windowOvertimeSeconds: Math.max(0, dayDiff * 86400 + nowWall.secsSinceMidnight - dlSecs),
+            endTimeLabel: dlLabel,
+            source: "deadline",
+          };
+        }
+      }
+      return { isWindowOvertime: false, windowOvertimeSeconds: 0, endTimeLabel: dlLabel, source: "deadline" };
+    }
+  }
+
+  return { isWindowOvertime: false, windowOvertimeSeconds: 0, endTimeLabel: "", source: null };
+}

@@ -7,7 +7,7 @@ import {
   getFatigueStatus,
   determineTaskDomain,
 } from "@/lib/calculations/fatigue";
-import { computeWindowOvertimeSeconds, extractLocalDateFromTimestamp } from "@/lib/date";
+import { computeQuestOvertimeState, extractLocalDateFromTimestamp } from "@/lib/date";
 import { resolveServerLocalContext } from "@/lib/server-date";
 
 export class QuestRepository {
@@ -240,27 +240,17 @@ export class QuestRepository {
         Date.now() - new Date(sessionState.grace_coin_consumed_at).getTime() < 3 * 3600 * 1000)
     );
 
-    // Evaluate Scheduled Time Window Overtime (Dual-Trigger Overtime in hunter's local timezone)
+    // Evaluate Scheduled Time Window / Deadline Overtime (Dual-Trigger Overtime in hunter's local timezone)
     let explicitWindowOvertimeMins = 0;
     if (options?.windowOvertimeSeconds && options.windowOvertimeSeconds > 0) {
       explicitWindowOvertimeMins = options.windowOvertimeSeconds / 60;
     } else {
-      const pc = (quest.penalty_config as any) || {};
-      const endTime =
-        pc.scheduled_end_time ||
-        quest.description?.match(/\[Time Window:\s*\d{1,2}:\d{2}\s*[–-]\s*(\d{1,2}:\d{2})\]/)?.[1];
-      const startTime =
-        pc.scheduled_start_time ||
-        quest.description?.match(/\[Time Window:\s*(\d{1,2}:\d{2})\s*[–-]\s*\d{1,2}:\d{2}\]/)?.[1];
-      if (endTime && startTime) {
-        const win = computeWindowOvertimeSeconds({
-          startTime,
-          endTime,
-          timeZone,
-          sessionStartedAtIso: sessionState.started_at || quest.started_at || null,
-        });
-        explicitWindowOvertimeMins = win.windowOvertimeSeconds / 60;
-      }
+      const win = computeQuestOvertimeState({
+        quest,
+        timeZone,
+        sessionStartedAtIso: sessionState.started_at || quest.started_at || null,
+      });
+      explicitWindowOvertimeMins = win.windowOvertimeSeconds / 60;
     }
 
     // 3. Compute fatigue delta & overtime surge for this final session.

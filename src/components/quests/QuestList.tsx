@@ -14,7 +14,7 @@ import { getTodaysWorkoutsAction } from "@/server/actions/workout.actions";
 import { saveActiveSessionAction, clearActiveSessionAction, logManualSleepSessionAction } from "@/server/actions/player.actions";
 import { calculateCircadianAwakeStatus, calculatePassiveFatigueDecay } from "@/lib/calculations/fatigue";
 import { triggerHaptic } from "@/lib/utils";
-import { getLocalDateStr, extractLocalDateFromTimestamp } from "@/lib/date";
+import { computeQuestOvertimeState, getLocalDateStr, extractLocalDateFromTimestamp } from "@/lib/date";
 import { playQuestCompleteSound } from "@/lib/audio/soundEffects";
 import confetti from "canvas-confetti";
 import { Quest, QuestCategory, Profile } from "@/types";
@@ -214,6 +214,20 @@ export function QuestList({
   }, [router]);
 
   const [todayStr, setTodayStr] = useState<string>(() => getLocalDateStr());
+  const [nowClock, setNowClock] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    const refreshClock = () => setNowClock(new Date());
+    const interval = setInterval(refreshClock, 10000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refreshClock();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
   const currentDayOfWeek = useMemo(() => new Date(todayStr + "T12:00:00").getDay(), [todayStr]); // 0 = Sun ... 6 = Sat
 
   // Unlocked state records and double-tap protection
@@ -589,9 +603,11 @@ export function QuestList({
           dispatch(endQuestSession());
           await clearActiveSessionAction().catch(() => {});
         }
+        const winState = computeQuestOvertimeState({ quest });
         await completeQuestAction(quest.id, undefined, {
           isRepeatSession: isRepeat,
           isOffDaySession: isOffDay,
+          windowOvertimeSeconds: winState.windowOvertimeSeconds,
         });
         if (isRepeat) {
           setUnlockedRepeats((prev) => ({ ...prev, [quest.id]: false }));
@@ -1447,6 +1463,8 @@ export function QuestList({
             const isRepeatUnlocked = Boolean(unlockedRepeats[quest.id]);
             const isOffDayUnlocked = Boolean(unlockedOffDays[quest.id]);
 
+            const isCurrentQuestActive = isQuestActive && activeQuestInRedux?.id === quest.id;
+
             // Check if quest is partially done today
             const isPartiallyDone =
               !isCompletedToday &&
@@ -1459,25 +1477,32 @@ export function QuestList({
             const targetDurationSeconds = (quest.estimated_duration_minutes || 60) * 60;
             const partialPercent = Math.min(100, Math.round((partialSeconds / targetDurationSeconds) * 100));
 
-            const pc = (quest.penalty_config as any) || {};
-            const scheduledEndTime =
-              pc.scheduled_end_time ||
-              quest.description?.match(/\[Time Window:\s*\d{1,2}:\d{2}\s*[–-]\s*(\d{1,2}:\d{2})\]/)?.[1];
-            const scheduledStartTime =
-              pc.scheduled_start_time ||
-              quest.description?.match(/\[Time Window:\s*(\d{1,2}:\d{2})\s*[–-]\s*\d{1,2}:\d{2}\]/)?.[1];
-            let isWindowPastEnd = false;
-            if (scheduledEndTime && scheduledStartTime) {
-              const [sh, sm] = scheduledStartTime.split(":").map(Number);
-              const [eh, em] = scheduledEndTime.split(":").map(Number);
-              const now = new Date();
-              const curSecs = (now.getHours() * 60 + now.getMinutes()) * 60 + now.getSeconds();
-              const startSecs = (sh * 60 + sm) * 60;
-              const endSecs = (eh * 60 + em) * 60;
-              if (endSecs >= startSecs && curSecs > endSecs) isWindowPastEnd = true;
-              else if (endSecs < startSecs && curSecs > endSecs && curSecs < startSecs) isWindowPastEnd = true;
-            }
-            const isOvertimeActive = isPartiallyDone && (partialSeconds >= targetDurationSeconds || isWindowPastEnd);
+            const activeLiveSeconds =
+              isCurrentQuestActive && questStartedAt
+                ? Math.max(0, Math.floor((nowClock.getTime() - questStartedAt) / 1000))
+                : 0;
+            const cumulativeQuestSeconds = partialSeconds + activeLiveSeconds;
+            const winOvertime = computeQuestOvertimeState({
+              quest,
+              now: nowClock,
+              sessionStartedAtIso:
+                isCurrentQuestActive && questStartedAt
+                  ? new Date(questStartedAt).toISOString()
+                  : quest.started_at || null,
+            });
+            const isWindowEligible =
+              !isCompletedToday &&
+              (!isRecurring || isScheduledToday || isPartiallyDone || isCurrentQuestActive || isOffDayUnlocked);
+            const isDurationOvertime =
+              !isCompletedToday &&
+              (isPartiallyDone || isCurrentQuestActive) &&
+              cumulativeQuestSeconds >= targetDurationSeconds;
+            const isOvertimeActive =
+              isDurationOvertime || (isWindowEligible && winOvertime.isWindowOvertime);
+            const overtimeBadgeLabel =
+              cumulativeQuestSeconds > 0
+                ? formatDurationCompact(cumulativeQuestSeconds)
+                : `+${formatDurationCompact(winOvertime.windowOvertimeSeconds)}`;
 
             // State 1: Completed today and locked (needs repeat unlock — applies to ALL quests completed today!)
             const isCompletedLocked = isCompletedToday && !isRepeatUnlocked;
@@ -1489,7 +1514,6 @@ export function QuestList({
             const isNormalCompleted = !isRecurring && quest.status === "completed" && !isCompletedToday;
             const isCompletingThis = Boolean(completingIds[quest.id]);
 
-            const isCurrentQuestActive = isQuestActive && activeQuestInRedux?.id === quest.id;
             const isPrimaryDomainMainQuest = primaryDomainQuest?.id === quest.id;
 
             if (isCompact) {
@@ -1558,7 +1582,7 @@ export function QuestList({
                         ) : isOvertimeActive ? (
                           <span className="text-[8.5px] font-mono font-bold uppercase px-1.5 py-0.2 rounded bg-amber-950/90 text-amber-300 border border-amber-400/60 shadow-[0_0_8px_rgba(245,158,11,0.25)] flex items-center gap-1 animate-pulse shrink-0">
                             <Flame className="w-2.5 h-2.5 text-amber-400" />
-                            OVERTIME: {formatDurationCompact(partialSeconds)}
+                            OVERTIME: {overtimeBadgeLabel}
                           </span>
                         ) : isPartiallyDone ? (
                           <span className="text-[8.5px] font-mono font-bold uppercase px-1.5 py-0.2 rounded bg-cyan-950/90 text-cyan-300 border border-cyan-400/60 shadow-[0_0_8px_rgba(0,229,255,0.25)] flex items-center gap-1 animate-pulse shrink-0">
@@ -1755,7 +1779,7 @@ export function QuestList({
                       {isOvertimeActive && (
                         <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-amber-950/90 text-amber-300 border border-amber-400/60 shadow-[0_0_10px_rgba(245,158,11,0.25)] flex items-center gap-1 animate-pulse shrink-0">
                           <Flame className="w-3 h-3 text-amber-400" />
-                          OVERTIME: {formatDurationCompact(partialSeconds)}
+                          OVERTIME: {overtimeBadgeLabel}
                         </span>
                       )}
 

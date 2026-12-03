@@ -14,22 +14,10 @@ import { getActiveSessionAction, clearActiveSessionAction, syncFatigueOnSessionA
 import { ActiveWorkoutModal } from "./ActiveWorkoutModal";
 import { LiveQuestStopwatch } from "@/components/quests/LiveQuestStopwatch";
 import { triggerHaptic } from "@/lib/utils";
-import { computeWindowOvertimeSeconds, getLocalDateStr } from "@/lib/date";
+import { computeQuestOvertimeState, getLocalDateStr } from "@/lib/date";
 import { Dumbbell, Clock, Maximize2, X, ChevronDown, ChevronUp } from "lucide-react";
 import { calculateSessionFatigueDelta, calculatePassiveFatigueDecay, determineTaskDomain } from "@/lib/calculations/fatigue";
 import { AttributeType, Quest } from "@/types";
-
-function extractQuestScheduledWindow(quest: Quest): { startTime: string; endTime: string } | null {
-  const pc = quest.penalty_config as any;
-  if (pc?.scheduled_start_time && pc?.scheduled_end_time) {
-    return { startTime: pc.scheduled_start_time as string, endTime: pc.scheduled_end_time as string };
-  }
-  const match = quest.description?.match(/\[Time Window:\s*(\d{1,2}:\d{2})\s*[–-]\s*(\d{1,2}:\d{2})\]/);
-  if (match) {
-    return { startTime: match[1], endTime: match[2] };
-  }
-  return null;
-}
 
 function getPreviousDoneSecondsToday(quest: Quest): number {
   const todayStr = getLocalDateStr();
@@ -151,16 +139,12 @@ export function GlobalWorkoutHost() {
       const targetMins = activeQuest.estimated_duration_minutes || 60;
       const previousDoneSecs = getPreviousDoneSecondsToday(activeQuest);
       const targetRemainingForSession = Math.max(0.1, targetMins - previousDoneSecs / 60);
-      const scheduledWindow = extractQuestScheduledWindow(activeQuest);
       const startedAtIso = new Date(questStartedAtTimestamp).toISOString();
-      const windowOt = scheduledWindow
-        ? computeWindowOvertimeSeconds({
-            startTime: scheduledWindow.startTime,
-            endTime: scheduledWindow.endTime,
-            now: new Date(now),
-            sessionStartedAtIso: startedAtIso,
-          })
-        : { isWindowOvertime: false, windowOvertimeSeconds: 0 };
+      const windowOt = computeQuestOvertimeState({
+        quest: activeQuest,
+        now: new Date(now),
+        sessionStartedAtIso: startedAtIso,
+      });
 
       const isMeditationQuest =
         activeQuest.category === "meditation" ||
@@ -297,16 +281,12 @@ export function GlobalWorkoutHost() {
     const previousDoneSeconds = getPreviousDoneSecondsToday(activeQuest);
 
     const totalCumulativeSecs = previousDoneSeconds + questElapsedSeconds;
-    const scheduledWindow = extractQuestScheduledWindow(activeQuest);
-    const windowOt = scheduledWindow
-      ? computeWindowOvertimeSeconds({
-          startTime: scheduledWindow.startTime,
-          endTime: scheduledWindow.endTime,
-          sessionStartedAtIso: questStartedAtTimestamp
-            ? new Date(questStartedAtTimestamp).toISOString()
-            : null,
-        })
-      : { isWindowOvertime: false, windowOvertimeSeconds: 0 };
+    const windowOt = computeQuestOvertimeState({
+      quest: activeQuest,
+      sessionStartedAtIso: questStartedAtTimestamp
+        ? new Date(questStartedAtTimestamp).toISOString()
+        : null,
+    });
 
     const isTimerOvertime = totalCumulativeSecs >= targetSecs;
     const isOvertime = isTimerOvertime || windowOt.isWindowOvertime;
@@ -367,7 +347,7 @@ export function GlobalWorkoutHost() {
                   : "bg-cyan-950/60 text-cyan-300 border-cyan-500/40"
               }`}
             >
-              ⏱ {timeFormatted}
+              ⏱ {timeFormatted} {isOvertime ? `(+${overtimeMins}m)` : ""}
             </span>
             <span className="text-[9px] font-mono text-slate-400 hidden xs:inline shrink-0">
               M:{totalMental.toFixed(0)}%

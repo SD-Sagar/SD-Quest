@@ -16,7 +16,7 @@ import {
 import { useAppDispatch, useAppSelector } from "@/store";
 import { endQuestSession, minimizeQuestSession, updateQuestLiveFatigue } from "@/store/slices/questUiSlice";
 import { triggerHaptic } from "@/lib/utils";
-import { computeWindowOvertimeSeconds, getLocalDateStr } from "@/lib/date";
+import { computeQuestOvertimeState, getLocalDateStr } from "@/lib/date";
 import confetti from "canvas-confetti";
 import { Play, Pause, X, CheckCircle2, Zap, Flame, Shield, Minimize2, AlertTriangle, Moon, Lock } from "lucide-react";
 import { Quest, AttributeType } from "@/types";
@@ -245,21 +245,6 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
     return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
   };
 
-  // 0. Parse Scheduled Time Window from penalty_config or description
-  const scheduledWindow = useMemo(() => {
-    const pc = quest.penalty_config as any;
-    if (pc?.scheduled_start_time && pc?.scheduled_end_time) {
-      return { startTime: pc.scheduled_start_time as string, endTime: pc.scheduled_end_time as string };
-    }
-    if (quest.description) {
-      const match = quest.description.match(/\[Time Window:\s*(\d{1,2}:\d{2})\s*[–-]\s*(\d{1,2}:\d{2})\]/);
-      if (match) {
-        return { startTime: match[1], endTime: match[2] };
-      }
-    }
-    return null;
-  }, [quest.penalty_config, quest.description]);
-
   const [currentWallClock, setCurrentWallClock] = useState(() => new Date());
   useEffect(() => {
     const timer = setInterval(() => setCurrentWallClock(new Date()), 1000);
@@ -267,13 +252,8 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
   }, []);
 
   const windowOvertimeData = useMemo(() => {
-    if (!scheduledWindow) {
-      return { isWindowOvertime: false, windowOvertimeSeconds: 0, windowEndTimeLabel: "" };
-    }
-
-    const res = computeWindowOvertimeSeconds({
-      startTime: scheduledWindow.startTime,
-      endTime: scheduledWindow.endTime,
+    const res = computeQuestOvertimeState({
+      quest,
       now: currentWallClock,
       sessionStartedAtIso: startTimeIso || quest.started_at || null,
     });
@@ -281,9 +261,9 @@ export function LiveQuestStopwatch({ quest, onClose }: LiveQuestStopwatchProps) 
     return {
       isWindowOvertime: res.isWindowOvertime,
       windowOvertimeSeconds: res.windowOvertimeSeconds,
-      windowEndTimeLabel: scheduledWindow.endTime,
+      windowEndTimeLabel: res.endTimeLabel,
     };
-  }, [scheduledWindow, currentWallClock, startTimeIso, quest.started_at]);
+  }, [quest, currentWallClock, startTimeIso]);
 
   const todayStr = getLocalDateStr();
   const isPartiallyDoneToday =

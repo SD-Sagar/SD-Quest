@@ -11,7 +11,12 @@ import {
   StoredPushSubscription,
   PushNotificationPayload,
 } from "@/lib/push-server";
-import { getLocalDateStr, getLocalDayIndex, extractLocalDateFromTimestamp } from "@/lib/date";
+import {
+  computeQuestOvertimeState,
+  getLocalDateStr,
+  getLocalDayIndex,
+  extractLocalDateFromTimestamp,
+} from "@/lib/date";
 import { getFatigueStatus, calculateCircadianAwakeStatus } from "@/lib/calculations/fatigue";
 
 export const dynamic = "force-dynamic";
@@ -190,17 +195,22 @@ async function handleCronDispatch(req: NextRequest) {
             }
           }
 
-          // Active overtime notification
-          if (prefs.quest_overtime && q.status === "in_progress" && endTime) {
-            const [eh, em] = endTime.split(":").map(Number);
-            const endMins = eh * 60 + em;
+          // Active overtime notification (matches either partially saved in_progress or live active stopwatch session)
+          const isActiveOrInProgress = q.status === "in_progress" || sessionState.session_id === q.id;
+          if (prefs.quest_overtime && isActiveOrInProgress) {
+            const win = computeQuestOvertimeState({
+              quest: q,
+              now,
+              timeZone: userTz,
+              sessionStartedAtIso: sessionState.started_at || q.started_at || null,
+            });
             const alertKey = `quest_overtime_${q.id}_${todayStr}`;
-            if (curDayMinutes >= endMins && canFireCooldown(updatedLastAlerts[alertKey], 120)) {
+            if (win.isWindowOvertime && canFireCooldown(updatedLastAlerts[alertKey], 120)) {
               alertsToSend.push({
                 key: alertKey,
                 payload: {
                   title: `Overtime Surge Active: ${q.title}`,
-                  body: `Scheduled window ended at ${endTime}. Fatigue & overtime attribute boost are accumulating.`,
+                  body: `Scheduled end (${win.endTimeLabel}) passed. Fatigue & overtime attribute boost are accumulating.`,
                   url: "/",
                   tag: `sd-quest-overtime-${q.id}`,
                 },
